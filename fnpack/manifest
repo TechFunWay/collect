@@ -1,0 +1,29 @@
+appname                    = techfunway-collect
+version                    = 0.1.0
+display_name               = 搜集通
+desc                       = 面向小微团队与带队场景的表单搜集汇总工具：可视化设计表单（9 类字段），链接与二维码分享免登录填写，附件上传、判重与修改码改稿，审核流转与批量操作，回收站，首页统计图表，CSV/JSON/Excel 导出与附件打包下载，每日定时导出 Excel 并邮件备份，支持飞牛 NAS 账号登录。
+source                     = thirdparty
+platform                   = x86
+maintainer                 = 科技智趣坊
+maintainer_url             = https://github.com/TechFunWay/collect
+distributor                = 科技智趣坊
+distributor_url            = http://techfunway.wycto.cn
+os_min_version             = 1.0.0
+ctl_stop                   = true
+desktop_uidir              = ui
+desktop_applaunchname      = techfunway-collect.main
+service_port               = 8912
+checkport                  = false
+disable_authorization_path = false
+changelog                  = """
+v0.1.0 更新：
+【新增】表单设计器：9 类字段（单行/多行/数字/日期/单选/多选/附件/手机号/身份证号），选项逐行填写
+【新增】分享链接与二维码，队员免登录填写，手机端优先适配
+【新增】审核流转：待审/有效/无效，驳回写说明、修改后重审，批量有效/驳回/删除
+【新增】回收站：软删除可恢复，保留天数可配
+【新增】首页统计图表与注册审核、后台强制登录
+【新增】自动备份：每月指定日期定时导出 Excel 并邮件备份，发送记录与进度可查
+【改进】CSV/JSON/Excel 导出与附件打包下载，按筛选条件出数据
+【改进】手机端整体紧凑布局，一屏信息量优先
+【修复】网关域登录后刷新掉登录态、远程字体阻塞首屏导致的卡顿
+"""

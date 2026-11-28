@@ -1,0 +1,28 @@
+# 部署文件（随发行产物分发）
+# 本文件由发行脚本复制到 release/<版本>/ 目录，镜像 tag 自动替换为当前版本。
+#
+# 用法：
+#   cd release/<版本>
+#   docker compose up -d
+#
+# 镜像说明：
+#   - 本机已构建：docker load -i techfunway-collect-v<版本>-multiarch.oci.tar
+#   - 远程部署：需先将对应版本镜像推送到镜像仓库后再拉取
+#
+services:
+  techfunway-collect:
+    image: techfunways/collect:latest
+    container_name: techfunway-collect
+    ports:
+      - "8912:8912"
+    volumes:
+      - collect-data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - ENV=release
+      - DATA_DIR=/app/data
+    command: ["-data-dir", "/app/data", "-web-dir", "./static/dist", "-device-type", "docker"]
+    restart: unless-stopped
+
+volumes:
+  collect-data:

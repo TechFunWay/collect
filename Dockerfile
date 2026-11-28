@@ -1,0 +1,40 @@
+ARG VERSION=dev
+ARG BUILD_TIME=unknown
+ARG GIT_COMMIT=unknown
+
+FROM node:20-alpine AS frontend-builder
+WORKDIR /app/web
+COPY web/package*.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+FROM golang:1.26-alpine AS backend-builder
+ARG VERSION
+ARG BUILD_TIME
+ARG GIT_COMMIT
+WORKDIR /app/server
+COPY server/go.mod server/go.sum ./
+RUN go mod download
+COPY server/ ./
+# 输出名不能叫 collect：./collect 是业务包目录，-o collect . 会把二进制写进该目录，
+# 导致最终层拷出去的是源码目录而非可执行文件。改用 server-bin，最终层重命名。
+RUN apk add --no-cache gcc musl-dev && \
+	CGO_ENABLED=1 GOOS=linux go build \
+	  -ldflags "-X smallgo/server/version.Version=${VERSION} -X smallgo/server/version.BuildTime=${BUILD_TIME} -X smallgo/server/version.GitCommit=${GIT_COMMIT} -X smallgo/server/version.AppName=collect" \
+	  -o server-bin .
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tzdata
+RUN adduser -D -u 1000 appuser
+WORKDIR /app
+COPY --from=backend-builder /app/server/server-bin ./collect
+COPY --from=frontend-builder /app/web/dist ./static/dist
+RUN mkdir -p /app/data && chown -R appuser:appuser /app
+USER appuser
+EXPOSE 8912
+VOLUME ["/app/data"]
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
+  CMD wget -qO- http://localhost:8912/api/version || exit 1
+ENTRYPOINT ["./collect"]
+CMD ["-data-dir", "/app/data", "-web-dir", "./static/dist"]

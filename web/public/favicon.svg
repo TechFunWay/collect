@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="board" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#8ED8FA"/>
+      <stop offset="0.45" stop-color="#25A8E8"/>
+      <stop offset="0.75" stop-color="#0B6FA8"/>
+      <stop offset="1" stop-color="#0A4A73"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.18" r="0.75">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.7"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="vignette" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#06283F" stop-opacity="0"/>
+      <stop offset="1" stop-color="#06283F" stop-opacity="0.38"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCEBF6"/>
+    </linearGradient>
+    <radialGradient id="paperGloss" cx="0.28" cy="0.2" r="0.8">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#6EE7B7"/>
+      <stop offset="0.5" stop-color="#10B981"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+    <filter id="blur20" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="blur6" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="6"/></filter>
+  </defs>
+
+  <!-- 玻璃底板 -->
+  <rect x="28" y="28" width="968" height="968" rx="218" fill="url(#board)"/>
+  <rect x="28" y="28" width="968" height="968" rx="218" fill="url(#glow)"/>
+  <path d="M 28 480 L 28 246 Q 28 28 246 28 L 778 28 Q 996 28 996 246 L 996 480 Q 760 545 512 585 Q 264 545 28 480 Z" fill="url(#sheen)"/>
+  <rect x="28" y="470" width="968" height="526" rx="218" fill="url(#vignette)"/>
+  <rect x="32" y="32" width="960" height="960" rx="214" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="7"/>
+  <rect x="30" y="30" width="964" height="964" rx="216" fill="none" stroke="#06283F" stroke-opacity="0.35" stroke-width="5"/>
+
+  <!-- 落影 -->
+  <ellipse cx="512" cy="832" rx="252" ry="42" fill="#06283F" opacity="0.45" filter="url(#blur20)"/>
+
+  <!-- 表单纸堆叠（底层最宽最深，向上变窄变亮） -->
+  <rect x="284" y="248" width="456" height="560" rx="48" fill="#7FAECC"/>
+  <rect x="292" y="224" width="440" height="560" rx="46" fill="#9CC3DD"/>
+  <rect x="300" y="200" width="424" height="580" rx="44" fill="url(#paper)" stroke="#A9C9E0" stroke-opacity="0.7" stroke-width="3"/>
+
+  <!-- 表单内容：标题条 + 勾选行 -->
+  <rect x="336" y="248" width="272" height="36" rx="18" fill="#B9D9EE"/>
+  <g>
+    <rect x="336" y="336" width="30" height="30" rx="9" fill="#34D399"/>
+    <path d="M 343 351 l 6 7 l 11 -13" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="384" y="341" width="280" height="20" rx="10" fill="#D3E4F1"/>
+  </g>
+  <g>
+    <rect x="336" y="402" width="30" height="30" rx="9" fill="none" stroke="#C2D9EA" stroke-width="5"/>
+    <rect x="384" y="407" width="240" height="20" rx="10" fill="#D3E4F1"/>
+  </g>
+  <g>
+    <rect x="336" y="468" width="30" height="30" rx="9" fill="#34D399"/>
+    <path d="M 343 483 l 6 7 l 11 -13" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="384" y="473" width="264" height="20" rx="10" fill="#D3E4F1"/>
+  </g>
+  <g>
+    <rect x="336" y="534" width="30" height="30" rx="9" fill="none" stroke="#C2D9EA" stroke-width="5"/>
+    <rect x="384" y="539" width="280" height="20" rx="10" fill="#D3E4F1"/>
+  </g>
+
+  <!-- 纸面釉光 -->
+  <ellipse cx="420" cy="330" rx="220" ry="150" fill="url(#paperGloss)" transform="rotate(-18 420 330)"/>
+  <ellipse cx="360" cy="298" rx="42" ry="15" fill="#FFFFFF" opacity="0.8" filter="url(#blur6)" transform="rotate(-24 360 298)"/>
+  <rect x="700" y="286" width="12" height="420" rx="6" fill="#FFFFFF" opacity="0.5"/>
+  <rect x="342" y="762" width="336" height="10" rx="5" fill="#FFFFFF" opacity="0.38"/>
+
+  <!-- 对勾徽记（3D 厚度） -->
+  <circle cx="664" cy="760" r="116" fill="#04603F"/>
+  <circle cx="664" cy="742" r="116" fill="url(#badge)"/>
+  <ellipse cx="622" cy="688" rx="64" ry="34" fill="#FFFFFF" opacity="0.55" filter="url(#blur6)" transform="rotate(-24 622 688)"/>
+  <ellipse cx="712" cy="662" rx="18" ry="9" fill="#FFFFFF" opacity="0.85" filter="url(#blur6)" transform="rotate(-20 712 662)"/>
+  <path d="M 610 746 L 650 788 L 726 700" fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 610 746 L 650 788 L 726 700" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

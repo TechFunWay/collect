@@ -1,0 +1,9 @@
+.DS_Store
+release/
+node_modules/
+web/dist/
+server/collect.db
+*.db
+data/
+dev/
+tmp/

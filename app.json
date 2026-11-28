@@ -1,0 +1,21 @@
+{
+  "appname": "techfunway-collect",
+  "display_name": "搜集通",
+  "version": "0.1.0",
+  "desc": "搜集通 — 表单搜集与汇总，支持附件上传与重复写入控制",
+  "author": "TechFunWay",
+  "website": "https://techfunway.wycto.cn",
+  "port": 8912,
+  "docker": {
+    "image": "techfunways/collect",
+    "container": "techfunway-collect",
+    "tag_prefix": "techfunway-collect"
+  },
+  "fnos": {
+    "os_min_version": "1.0.0",
+    "service_port": 8912,
+    "ctl_stop": true,
+    "checkport": false,
+    "disable_authorization_path": false
+  }
+}

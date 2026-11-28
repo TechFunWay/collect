@@ -1,0 +1,207 @@
+package collect
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"strings"
+)
+
+// 字段类型白名单（严格枚举：未知类型在设计器阶段即拒绝，防脏数据进库）。
+const (
+	FieldText        = "text"
+	FieldTextarea    = "textarea"
+	FieldNumber      = "number"
+	FieldDate        = "date"
+	FieldSelect      = "select"
+	FieldMultiselect = "multiselect"
+	FieldFile        = "file"
+	FieldPhone       = "phone"  // 手机号（11 位格式校验）
+	FieldIDCard      = "idcard" // 身份证号（GB 11643 校验位 + 出生日期验证）
+)
+
+var fieldTypes = map[string]bool{
+	FieldText: true, FieldTextarea: true, FieldNumber: true, FieldDate: true,
+	FieldSelect: true, FieldMultiselect: true, FieldFile: true,
+	FieldPhone: true, FieldIDCard: true,
+}
+
+// 字段与选项的规模上限。
+const (
+	MaxFields      = 50
+	MaxFileFields  = 10
+	MaxOptions     = 50
+	MaxLabelLen    = 60
+	MaxPlaceholder = 100
+	MaxOptionLen   = 60
+)
+
+// Field 字段定义。Fields JSON 协议的前后端共享结构，详见 docs/03-详细设计.md。
+type Field struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Options     []string `json:"options,omitempty"`
+	MaxFiles    int      `json:"max_files,omitempty"`
+}
+
+// NormalizeFields 校验并规范化字段定义：生成缺失的 key、去重选项、夹取
+// max_files。任何非法输入返回带字段定位的中文错误。
+func NormalizeFields(in []Field) ([]Field, error) {
+	if len(in) == 0 {
+		return nil, fmt.Errorf("至少需要一个填写字段")
+	}
+	if len(in) > MaxFields {
+		return nil, fmt.Errorf("字段数量超过上限 %d", MaxFields)
+	}
+
+	usedKeys := map[string]bool{}
+	fileFields := 0
+	out := make([]Field, 0, len(in))
+	for i, f := range in {
+		label := strings.TrimSpace(f.Label)
+		if label == "" {
+			return nil, fmt.Errorf("第 %d 个字段缺少标签", i+1)
+		}
+		if len(label) > MaxLabelLen {
+			return nil, fmt.Errorf("第 %d 个字段标签过长（最多 %d 字）", i+1, MaxLabelLen)
+		}
+		if !fieldTypes[f.Type] {
+			return nil, fmt.Errorf("第 %d 个字段（%s）类型不支持", i+1, label)
+		}
+		placeholder := strings.TrimSpace(f.Placeholder)
+		if len(placeholder) > MaxPlaceholder {
+			return nil, fmt.Errorf("第 %d 个字段占位提示过长", i+1)
+		}
+
+		nf := Field{
+			Label:       label,
+			Type:        f.Type,
+			Required:    f.Required,
+			Placeholder: placeholder,
+		}
+
+		switch f.Type {
+		case FieldSelect, FieldMultiselect:
+			opts, err := normalizeOptions(f.Options)
+			if err != nil {
+				return nil, fmt.Errorf("第 %d 个字段（%s）%s", i+1, label, err)
+			}
+			nf.Options = opts
+		case FieldFile:
+			fileFields++
+			if fileFields > MaxFileFields {
+				return nil, fmt.Errorf("附件字段最多 %d 个", MaxFileFields)
+			}
+			nf.MaxFiles = clampInt(f.MaxFiles, 1, 3)
+		}
+
+		key := strings.TrimSpace(f.Key)
+		if key == "" || usedKeys[key] {
+			key = newFieldKey(usedKeys)
+		}
+		usedKeys[key] = true
+		nf.Key = key
+		out = append(out, nf)
+	}
+	return out, nil
+}
+
+func normalizeOptions(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, fmt.Errorf("选项不能为空")
+	}
+	if len(in) > MaxOptions {
+		return nil, fmt.Errorf("选项数量超过上限 %d", MaxOptions)
+	}
+	seen := map[string]bool{}
+	opts := make([]string, 0, len(in))
+	for _, o := range in {
+		o = strings.TrimSpace(o)
+		if o == "" || seen[o] {
+			continue
+		}
+		if len(o) > MaxOptionLen {
+			return nil, fmt.Errorf("选项过长（最多 %d 字）", MaxOptionLen)
+		}
+		seen[o] = true
+		opts = append(opts, o)
+	}
+	if len(opts) == 0 {
+		return nil, fmt.Errorf("选项不能为空")
+	}
+	return opts, nil
+}
+
+// ParseFields 从存储的 JSON 还原字段定义。存储值出自 NormalizeFields，
+// 再遇错误属于数据损坏，直接透传。
+func ParseFields(raw string) ([]Field, error) {
+	if raw == "" {
+		return nil, fmt.Errorf("字段定义为空")
+	}
+	var fields []Field
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+// FindField 按返回字段定义；找不到返回 nil。
+func FindField(fields []Field, key string) *Field {
+	for i := range fields {
+		if fields[i].Key == key {
+			return &fields[i]
+		}
+	}
+	return nil
+}
+
+func newFieldKey(used map[string]bool) string {
+	for {
+		key := "f_" + randomString(6, "abcdefghijklmnopqrstuvwxyz0123456789")
+		if !used[key] {
+			return key
+		}
+	}
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// randomString 从字符集随机取 n 个字符（crypto/rand）。
+func randomString(n int, charset string) string {
+	out := make([]byte, n)
+	max := big.NewInt(int64(len(charset)))
+	for i := range out {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			// crypto/rand 失败属于系统级故障，直接 panic 与全局策略一致。
+			panic(fmt.Errorf("collect: rand: %w", err))
+		}
+		out[i] = charset[n.Int64()]
+	}
+	return string(out)
+}
+
+// newShareToken 22 位 base62 分享令牌（不可枚举）。
+func newShareToken() string {
+	return randomString(22, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+}
+
+// editCodeCharset 去掉易混淆的 0/O/1/I，便于用户抄写修改码。
+const editCodeCharset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// newEditCode 8 位修改码。
+func newEditCode() string {
+	return randomString(8, editCodeCharset)
+}

@@ -1,0 +1,36 @@
+# 部署文件（latest 自动更新，随发行产物分发）
+# 使用 latest 标签镜像，配合 Watchtower 自动拉取新版本并重启容器，保持始终最新。
+#
+# 用法：
+#   cd release/<版本>
+#   docker compose -f docker-compose.latest.yml up -d
+#
+# 镜像说明：
+#   - latest 模式需要镜像可从仓库拉取；本机构建的 latest 镜像不会自动更新，
+#     需先将 techfunways/collect:latest 推送到镜像仓库
+#
+services:
+  techfunway-collect:
+    image: techfunways/collect:latest
+    container_name: techfunway-collect
+    ports:
+      - "8912:8912"
+    volumes:
+      - collect-data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - ENV=release
+      - DATA_DIR=/app/data
+    command: ["-data-dir", "/app/data", "-web-dir", "./static/dist", "-device-type", "docker"]
+    restart: unless-stopped
+
+  watchtower:
+    image: containrrr/watchtower
+    container_name: techfunway-collect-watchtower
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval 86400 --cleanup techfunway-collect
+    restart: unless-stopped
+
+volumes:
+  collect-data:

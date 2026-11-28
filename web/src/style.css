@@ -1,0 +1,199 @@
+/* 字体一律走系统栈（PingFang SC / 微软雅黑 / system-ui），不再从 Google Fonts
+   拉远程字体：那是一条跨网阻塞的外部请求，在境内网络与移动端会挂起到超时，
+   直接卡住首屏渲染；系统自带字体反而更贴近原生观感。 */
+@import './styles/themes.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  @apply text-foreground;
+  background-color: rgb(var(--color-background));
+  background-image:
+    radial-gradient(at 0% 0%, rgb(var(--color-brand-500) / 0.08) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgb(var(--color-accent) / 0.06) 0px, transparent 50%);
+}
+
+.dark body {
+  background-image:
+    radial-gradient(at 0% 0%, rgb(var(--color-brand-500) / 0.14) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgb(var(--color-accent) / 0.1) 0px, transparent 50%);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-muted-foreground/30 rounded-full border-2 border-transparent bg-clip-content;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-muted-foreground/50;
+}
+
+@layer components {
+  /* Glassy surface used for cards and panels — consumes semantic tokens so
+     it follows the active theme/brand automatically. */
+  .surface {
+    @apply bg-surface/90 dark:bg-surface/70 backdrop-blur-xl border border-border shadow-card;
+  }
+
+  /* 弹窗容器（Modal / ConfirmDialog / QrcodeDialog 共用）。
+     暗色主题下 surface 与 background 的对比度只有 1.08，几乎同色，只有一层
+     shadow-xl 根本看不出边界。这里统一补一圈比 surface 亮一档的边框，
+     并加深外阴影，暗色下弹窗边缘才立得起来。 */
+  .dialog-panel {
+    @apply bg-surface text-foreground shadow-xl border border-border;
+    @apply dark:border-gray-600 dark:shadow-[0_24px_60px_-12px_rgba(0,0,0,0.75),0_0_0_1px_rgba(255,255,255,0.06)];
+  }
+
+
+  /* Primary brand button — `bg-brand-gradient` is already var-driven in
+     tailwind.config so swapping the brand CSS variables reskins this. */
+  .btn-brand {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-gradient text-white text-sm font-semibold shadow-glow hover:brightness-110 active:scale-[0.98] disabled:opacity-60 disabled:pointer-events-none transition-all;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-foreground bg-surface/70 dark:bg-surface/5 border border-border hover:bg-surface dark:hover:bg-surface/10 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none transition-all;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-foreground bg-surface/70 dark:bg-surface/5 border border-border hover:bg-surface dark:hover:bg-surface/10 active:scale-[0.98] disabled:opacity-60 disabled:pointer-events-none transition-all;
+  }
+
+  .input-field {
+    @apply w-full px-4 py-2.5 rounded-xl border border-input bg-surface/80 dark:bg-surface/5 text-foreground placeholder-muted-foreground focus:ring-4 focus:ring-brand-500/15 focus:border-brand-500 outline-none transition-all;
+  }
+
+  .badge {
+    @apply inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full whitespace-nowrap;
+  }
+
+  /* Compact round icon button (modal close, row actions) — 32px hit area,
+     wrapped by padded containers when it is the sole control. */
+  .icon-button {
+    @apply flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+  }
+  .icon-button svg {
+    @apply h-4 w-4;
+  }
+
+  /* Page-level container — uses the full available width so authenticated
+     views (especially tables) don't waste space once a sidebar is present. */
+  .page-container {
+    @apply w-full space-y-4 sm:space-y-6;
+  }
+
+  /* Premium gradient button with a light sweep on hover */
+  .btn-premium {
+    @apply relative overflow-hidden w-full py-3 px-4 rounded-xl bg-brand-gradient text-white font-semibold shadow-glow active:scale-[0.98] disabled:opacity-60 disabled:pointer-events-none transition-all flex items-center justify-center gap-2;
+  }
+  .btn-premium::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -120%;
+    width: 80%;
+    height: 100%;
+    background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+    transform: skewX(-18deg);
+    transition: left 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .btn-premium:hover::after {
+    left: 130%;
+  }
+}
+
+@media (max-width: 640px) {
+  body { background-attachment: scroll; }
+  .surface {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .btn-brand,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-premium {
+    transition-property: color, background-color, border-color, opacity;
+  }
+  .btn-premium {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+  }
+  .btn-premium::after { display: none; }
+
+  /* 手机端全局密度：主框架与公开填写页统一收紧，桌面保持原样。 */
+  .app-shell main { padding: 0.5rem; }
+  .app-shell .page-container { gap: 0.75rem; }
+  .app-shell main .surface {
+    padding: 0.875rem;
+    border-radius: 1rem;
+  }
+  .app-shell main .rounded-2xl.bg-brand-gradient { padding: 1rem; }
+  .app-shell .btn-brand,
+  .app-shell .btn-secondary,
+  .app-shell .btn-ghost,
+  .app-shell .btn-premium {
+    min-height: 36px;
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.7rem;
+    gap: 0.35rem;
+    font-size: 0.75rem;
+  }
+  .app-shell main button { min-height: 32px; }
+  .app-shell main input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  .app-shell main select,
+  .app-shell main textarea {
+    min-height: 40px;
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.7rem;
+    font-size: 16px;
+  }
+  .app-shell main textarea { min-height: 4.5rem; }
+  .app-shell .badge {
+    padding: 0.15rem 0.4rem;
+    font-size: 0.65rem;
+  }
+  .app-shell .icon-btn,
+  .app-shell .icon-button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+  .app-shell main .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.625rem; }
+  .app-shell main .space-y-5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; }
+  .app-shell main .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.875rem; }
+  .app-shell main .gap-3 { gap: 0.625rem; }
+  .app-shell main .gap-4 { gap: 0.75rem; }
+  .app-shell main .gap-6 { gap: 0.875rem; }
+
+  .public-form-shell .surface {
+    padding: 1rem;
+    border-radius: 1rem;
+  }
+  .public-form-shell form { gap: 0.75rem; }
+  .public-form-shell input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  .public-form-shell select,
+  .public-form-shell textarea {
+    min-height: 40px;
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.7rem;
+    font-size: 16px;
+  }
+  .public-form-shell textarea { min-height: 4.5rem; }
+  .public-form-shell button {
+    min-height: 36px;
+    font-size: 0.75rem;
+  }
+}
