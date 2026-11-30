@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // 字段类型白名单（严格枚举：未知类型在设计器阶段即拒绝，防脏数据进库）。
@@ -35,6 +37,8 @@ const (
 	MaxLabelLen    = 60
 	MaxPlaceholder = 100
 	MaxOptionLen   = 60
+	// MaxDefaultValueLen 默认值长度上限（多选是把多个选项拼起来，留宽一点）。
+	MaxDefaultValueLen = 200
 )
 
 // Field 字段定义。Fields JSON 协议的前后端共享结构，详见 docs/03-详细设计.md。
@@ -46,6 +50,10 @@ type Field struct {
 	Placeholder string   `json:"placeholder,omitempty"`
 	Options     []string `json:"options,omitempty"`
 	MaxFiles    int      `json:"max_files,omitempty"`
+	// DefaultValue 填写页预填的默认值。类型随字段走：文本类是字符串，
+	// 数字是数字串（前端转 number），单选是选项之一，多选用逗号分隔的选项，
+	// 日期是 YYYY-MM-DD。附件不支持默认值。
+	DefaultValue string `json:"default_value,omitempty"`
 }
 
 // NormalizeFields 校验并规范化字段定义：生成缺失的 key、去重选项、夹取
@@ -77,11 +85,17 @@ func NormalizeFields(in []Field) ([]Field, error) {
 			return nil, fmt.Errorf("第 %d 个字段占位提示过长", i+1)
 		}
 
+		defaultValue, derr := normalizeDefaultValue(f)
+		if derr != nil {
+			return nil, fmt.Errorf("第 %d 个字段（%s）%s", i+1, label, derr)
+		}
+
 		nf := Field{
-			Label:       label,
-			Type:        f.Type,
-			Required:    f.Required,
-			Placeholder: placeholder,
+			Label:        label,
+			Type:         f.Type,
+			Required:     f.Required,
+			Placeholder:  placeholder,
+			DefaultValue: defaultValue,
 		}
 
 		switch f.Type {
@@ -108,6 +122,72 @@ func NormalizeFields(in []Field) ([]Field, error) {
 		out = append(out, nf)
 	}
 	return out, nil
+}
+
+// normalizeDefaultValue 校验并规范化默认值：附件不支持，单选/多选必须落在选项内，
+// 日期必须是 YYYY-MM-DD，数字必须是合法数字。其余类型只去首尾空白并卡长度。
+func normalizeDefaultValue(f Field) (string, error) {
+	v := strings.TrimSpace(f.DefaultValue)
+	if v == "" {
+		return "", nil
+	}
+	if f.Type == FieldFile {
+		return "", fmt.Errorf("附件字段不支持默认值")
+	}
+	if len([]rune(v)) > MaxDefaultValueLen {
+		return "", fmt.Errorf("默认值过长（最多 %d 字）", MaxDefaultValueLen)
+	}
+
+	switch f.Type {
+	case FieldSelect:
+		if !containsString(f.Options, v) {
+			return "", fmt.Errorf("默认值「%s」不在选项里", v)
+		}
+	case FieldMultiselect:
+		picked := splitDefaults(v)
+		if len(picked) == 0 {
+			return "", nil
+		}
+		for _, p := range picked {
+			if !containsString(f.Options, p) {
+				return "", fmt.Errorf("默认值「%s」不在选项里", p)
+			}
+		}
+		return strings.Join(picked, ","), nil
+	case FieldDate:
+		if _, err := time.Parse("2006-01-02", v); err != nil {
+			return "", fmt.Errorf("默认值需要是 YYYY-MM-DD 格式的日期")
+		}
+	case FieldNumber:
+		if _, err := strconv.ParseFloat(v, 64); err != nil {
+			return "", fmt.Errorf("默认值需要是数字")
+		}
+	case FieldPhone:
+		if !isValidPhone(v) {
+			return "", fmt.Errorf("默认值需要是 11 位手机号")
+		}
+	case FieldIDCard:
+		if !isValidIDCard(v) {
+			return "", fmt.Errorf("默认值需要是 18 位身份证号")
+		}
+	}
+	return v, nil
+}
+
+// splitDefaults 把多选默认值（逗号分隔）拆成去空白、去重的选项列表。
+func splitDefaults(s string) []string {
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '，' })
+	out := make([]string, 0, len(parts))
+	seen := map[string]bool{}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 func normalizeOptions(in []string) ([]string, error) {

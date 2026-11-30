@@ -48,10 +48,10 @@ func gatewayContext(host string) *gin.Context {
 func TestShareLinkBaseOnGatewayUsesDirectAddress(t *testing.T) {
 	withFnOSConfig(t, 8912)
 	db := openTestDB(t)
-	c := gatewayContext("172.18.99.151:5643")
+	c := gatewayContext("192.0.2.10:5643")
 
 	base, viaGateway, configured := shareLinkBase(c, db)
-	if want := "http://172.18.99.151:8912" + shareTestPrefix; base != want {
+	if want := "http://192.0.2.10:8912" + shareTestPrefix; base != want {
 		t.Fatalf("网关域上的分享基址 = %q，期望 %q", base, want)
 	}
 	if !viaGateway {
@@ -79,7 +79,7 @@ func TestShareLinkBaseOnGatewayKeepsDomain(t *testing.T) {
 func TestShareLinkBaseHonorsConfigured(t *testing.T) {
 	withFnOSConfig(t, 8912)
 	db := openTestDB(t)
-	c := gatewayContext("172.18.99.151:5643")
+	c := gatewayContext("192.0.2.10:5643")
 
 	if err := sysconfig.UpdateConfig(db, shareBaseConfigKey, "http://pai.example.com:8912/", 0); err != nil {
 		t.Fatalf("set share base: %v", err)
@@ -98,7 +98,7 @@ func TestShareLinkBaseHonorsConfigured(t *testing.T) {
 func TestGatewayDirectHostExcludesLocalOnly(t *testing.T) {
 	for _, c := range []struct{ host, want string }{
 		{"nas.example.com:5643", "nas.example.com"},
-		{"172.18.99.151:5643", "172.18.99.151"},
+		{"192.0.2.10:5643", "192.0.2.10"},
 		{"localhost:5643", ""},
 		{"mynas.local:5643", ""},
 		{"", ""},
@@ -192,11 +192,11 @@ func TestRequestOriginPrefersTLSScheme(t *testing.T) {
 func TestShareLinkBaseDirectPortNotSpoofed(t *testing.T) {
 	withFnOSConfig(t, 8912)
 	db := openTestDB(t)
-	c := directContext("172.18.99.151:8912")
+	c := directContext("192.0.2.10:8912")
 	c.Request.Header.Set("X-Forwarded-Proto", "https")
 
 	base, _, _ := shareLinkBase(c, db)
-	if want := "http://172.18.99.151:8912" + shareTestPrefix; base != want {
+	if want := "http://192.0.2.10:8912" + shareTestPrefix; base != want {
 		t.Fatalf("直连端口伪造头后的分享基址 = %q，期望 %q", base, want)
 	}
 }

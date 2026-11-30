@@ -28,6 +28,15 @@ const (
 
 var errRecordStatusNotOwned = errors.New("record does not belong to current user")
 
+// initialRecordStatus 提交/修改后的初始审核状态：
+// 搜集开了「需要审核」就是待审；关掉时直接算有效，省掉组织者逐条点通过。
+func initialRecordStatus(coll *Collection) string {
+	if coll != nil && !coll.RequireReview {
+		return RecordStatusValid
+	}
+	return RecordStatusPending
+}
+
 func init() {
 	// AutoMigrate 的 default:pending 只影响新列/新行；旧数据仍需显式回填。
 	database.Upgrades = append(database.Upgrades, database.Upgrade{

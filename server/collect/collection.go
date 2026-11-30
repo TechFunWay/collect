@@ -26,6 +26,7 @@ type collectionPayload struct {
 	Fields        []Field    `json:"fields"`
 	Deadline      *time.Time `json:"deadline"`
 	AllowEdit     *bool      `json:"allow_edit"`
+	RequireReview *bool      `json:"require_review"`
 	DedupField    string     `json:"dedup_field"`
 	DedupStrategy string     `json:"dedup_strategy"`
 	AfterMessage  string     `json:"after_message"`
@@ -110,6 +111,7 @@ func handleCreateCollection(db *gorm.DB) gin.HandlerFunc {
 			Status:        StatusOpen,
 			Deadline:      req.Deadline,
 			AllowEdit:     req.AllowEdit == nil || *req.AllowEdit,
+			RequireReview: req.RequireReview == nil || *req.RequireReview,
 			DedupField:    dedupField,
 			DedupStrategy: dedupStrategy,
 			AfterMessage:  afterMessage,
@@ -117,6 +119,15 @@ func handleCreateCollection(db *gorm.DB) gin.HandlerFunc {
 		if err := db.Create(&coll).Error; err != nil {
 			response.ErrorInternal(c, "创建失败")
 			return
+		}
+		// GORM 对带 default:true 的布尔列会跳过零值（false）并把结构体字段回填成
+		// true，所以这里不能看 coll.RequireReview，要按请求里的意图判断。
+		if req.RequireReview != nil && !*req.RequireReview {
+			if err := db.Exec("UPDATE collections SET require_review = ? WHERE id = ?", false, coll.ID).Error; err != nil {
+				response.ErrorInternal(c, "创建失败")
+				return
+			}
+			coll.RequireReview = false
 		}
 		coll.ResponseCount = 0
 		coll.FieldsList = fields
@@ -235,6 +246,14 @@ func handleUpdateCollection(db *gorm.DB) gin.HandlerFunc {
 				return
 			}
 			updates["allow_edit"] = allow
+		}
+		if raw, ok := req["require_review"]; ok {
+			var requireReview bool
+			if json.Unmarshal(raw, &requireReview) != nil {
+				response.ErrorBadRequest(c, "审核开关格式不正确")
+				return
+			}
+			updates["require_review"] = requireReview
 		}
 		if raw, ok := req["status"]; ok {
 			var status string

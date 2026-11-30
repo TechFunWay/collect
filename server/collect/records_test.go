@@ -132,9 +132,13 @@ func TestRecordReviewNoteAndPublicEditLock(t *testing.T) {
 		t.Fatalf("valid review = %+v, want empty note", resp)
 	}
 
+	// 有效记录仍可凭码查看（只读回显），只是不能再保存修改。
 	w, parsed = doJSON(t, r, http.MethodGet, "/api/collect/public/"+token+"/mine?code="+editCode, 0, nil)
-	if w.Code != http.StatusForbidden || parsed["message"] != "该提交已审核通过，不能再修改" {
-		t.Fatalf("valid mine = %d %v", w.Code, parsed)
+	if w.Code != http.StatusOK {
+		t.Fatalf("valid mine view = %d %v, want 200", w.Code, parsed)
+	}
+	if dataMap(t, parsed)["status"] != RecordStatusValid {
+		t.Fatalf("valid mine status = %v", dataMap(t, parsed)["status"])
 	}
 	w, _ = doJSON(t, r, http.MethodPut, "/api/collect/public/"+token+"/mine?code="+editCode, 0, gin.H{
 		"values": gin.H{"f_name": "张三改", "f_code": "R-1"},

@@ -31,13 +31,14 @@ func handlePublicView(db *gorm.DB) gin.HandlerFunc {
 			status = "expired"
 		}
 		response.Success(c, gin.H{
-			"title":         coll.Title,
-			"description":   coll.Description,
-			"fields":        fields,
-			"status":        status,
-			"deadline":      coll.Deadline,
-			"allow_edit":    coll.AllowEdit,
-			"after_message": coll.AfterMessage,
+			"title":          coll.Title,
+			"description":    coll.Description,
+			"fields":         fields,
+			"status":         status,
+			"deadline":       coll.Deadline,
+			"allow_edit":     coll.AllowEdit,
+			"require_review": coll.RequireReview,
+			"after_message":  coll.AfterMessage,
 		})
 	}
 }
@@ -114,13 +115,15 @@ func handlePublicSubmit(db *gorm.DB) gin.HandlerFunc {
 				}
 				// 审核通过是冻结状态：即使组织者刚在外部把记录改为有效，也必须
 				// 在本次覆盖事务内重新确认，避免检查后到写入前的竞态。
-				if normalizeRecordStatus(old.Status) == RecordStatusValid {
+				// 关掉审核的搜集不走这条：那里的 valid 只是「提交即通过」的默认
+				// 结果，不是人工冻结，覆盖策略照常生效。
+				if coll.RequireReview && normalizeRecordStatus(old.Status) == RecordStatusValid {
 					return errOverwriteApproved
 				}
 				if err := placeFiles(tx, coll.ID, &old, fields, values, true); err != nil {
 					return &overwriteFilesError{err: err}
 				}
-				return touchResp(tx, &old, string(valuesJSON), dv)
+				return touchResp(tx, &old, string(valuesJSON), dv, initialRecordStatus(coll))
 			})
 			switch {
 			case errors.Is(err, errOverwriteApproved):
@@ -150,7 +153,7 @@ func handlePublicSubmit(db *gorm.DB) gin.HandlerFunc {
 		resp := Response{
 			CollectionID: coll.ID,
 			DedupValue:   dv,
-			Status:       RecordStatusPending,
+			Status:       initialRecordStatus(coll),
 			EditCode:     newEditCode(),
 			SubmitterIP:  ipOf(c),
 			SubmittedAt:  time.Now(),
@@ -183,19 +186,12 @@ func publishCollect(coll *Collection, action string) {
 	})
 }
 
-// handlePublicMine 凭修改码取回自己的提交（修改前的回显）。
+// handlePublicMine 凭码取回自己的提交（回显，兼作「查看」与「修改前回填」）。
+// 只做 token + code 校验，不拦状态：能不能改由 handlePublicUpdateMine 判。
 func handlePublicMine(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		coll, resp, ok := publicResponseForEdit(db, c)
 		if !ok {
-			return
-		}
-		if !coll.AllowEdit {
-			response.ErrorForbidden(c, "该搜集未开放修改")
-			return
-		}
-		if resp.Status == RecordStatusValid {
-			response.ErrorForbidden(c, "该提交已审核通过，不能再修改")
 			return
 		}
 		returnMine(db, c, coll, resp)
@@ -213,7 +209,9 @@ func handlePublicUpdateMine(db *gorm.DB) gin.HandlerFunc {
 			response.ErrorForbidden(c, "该搜集未开放修改")
 			return
 		}
-		if resp.Status == RecordStatusValid {
+		// 免审核的搜集：提交即为有效，但填写者可以一直改，直到组织者关掉「允许修改」。
+		// 需要审核的搜集：有效 = 已人工确认，冻结；待审/驳回仍可改。
+		if coll.RequireReview && normalizeRecordStatus(resp.Status) == RecordStatusValid {
 			response.ErrorForbidden(c, "该提交已审核通过，不能再修改")
 			return
 		}
@@ -240,7 +238,7 @@ func handlePublicUpdateMine(db *gorm.DB) gin.HandlerFunc {
 			response.ErrorBadRequest(c, err.Error())
 			return
 		}
-		if err := touchResp(db, resp, string(valuesJSON), dv); err != nil {
+		if err := touchResp(db, resp, string(valuesJSON), dv, initialRecordStatus(coll)); err != nil {
 			response.ErrorInternal(c, "保存失败")
 			return
 		}

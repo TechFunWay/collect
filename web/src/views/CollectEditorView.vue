@@ -109,6 +109,30 @@
                     个文件
                   </label>
                 </template>
+
+                <!-- 默认值：填写页打开就带出来的内容（附件不支持） -->
+                <div v-if="f.type !== 'file'" class="flex w-full items-center gap-2 pl-8">
+                  <span class="shrink-0 text-xs text-muted-foreground">默认值</span>
+                  <select
+                    v-if="f.type === 'select'"
+                    v-model="f.default_value"
+                    class="input-field flex-1 min-w-0 !py-1.5"
+                  >
+                    <option value="">不预填</option>
+                    <option v-for="opt in usableOptions(f)" :key="opt" :value="opt">{{ opt }}</option>
+                  </select>
+                  <input
+                    v-else
+                    v-model="f.default_value"
+                    class="input-field flex-1 min-w-0 !py-1.5"
+                    :type="f.type === 'date' ? 'date' : 'text'"
+                    :placeholder="defaultPlaceholder(f)"
+                    maxlength="200"
+                  />
+                </div>
+                <p v-if="f.type === 'multiselect' && f.default_value" class="w-full pl-8 text-xs text-muted-foreground">
+                  多个默认选项用逗号分隔，例如：{{ usableOptions(f).slice(0, 2).join('，') || '选项一，选项二' }}
+                </p>
               </div>
             </div>
           </div>
@@ -144,6 +168,14 @@
             <span>
               <span class="text-sm font-medium text-foreground block">允许修改</span>
               <span class="text-xs text-muted-foreground">填写者提交后拿到修改码，可凭码修改自己的提交</span>
+            </span>
+          </label>
+
+          <label class="flex items-start gap-2.5 cursor-pointer">
+            <input v-model="form.require_review" type="checkbox" class="accent-brand-600 mt-0.5" />
+            <span>
+              <span class="text-sm font-medium text-foreground block">需要审核</span>
+              <span class="text-xs text-muted-foreground">开启后新提交为「待审核」，要你逐条确认；关闭则提交即为「有效」</span>
             </span>
           </label>
 
@@ -221,6 +253,7 @@ interface DesignField extends CollectField {
   max_files: number
   placeholder: string
   options: string[]
+  default_value: string
 }
 
 const route = useRoute()
@@ -238,6 +271,7 @@ const form = reactive({
   title: '',
   description: '',
   allow_edit: true,
+  require_review: true,
   dedup_field: '',
   dedup_strategy: 'allow' as DedupStrategy,
   after_message: '',
@@ -263,7 +297,22 @@ function addField(type: FieldType) {
     placeholder: '',
     options: type === 'select' || type === 'multiselect' ? [''] : undefined,
     max_files: 1,
+    default_value: '',
   } as DesignField)
+}
+
+// 选项框里可能有没填完的空选项，默认值下拉只列填好的。
+function usableOptions(f: DesignField): string[] {
+  return (f.options || []).map((o) => o.trim()).filter(Boolean)
+}
+
+function defaultPlaceholder(f: DesignField): string {
+  switch (f.type) {
+    case 'number': return '留空则不预填，例如：1'
+    case 'phone': return '留空则不预填，例如：13800138000'
+    case 'idcard': return '留空则不预填，18 位身份证号'
+    default: return '留空则不预填'
+  }
 }
 
 function removeField(i: number) {
@@ -304,6 +353,8 @@ async function load() {
       form.title = data.title
       form.description = data.description
       form.allow_edit = data.allow_edit
+      // 老数据没有这个字段时按「需要审核」处理，保持原有行为。
+      form.require_review = data.require_review !== false
       form.dedup_field = data.dedup_field || ''
       form.dedup_strategy = data.dedup_strategy || 'allow'
       form.after_message = data.after_message || ''
@@ -318,6 +369,7 @@ async function load() {
         placeholder: f.placeholder || '',
         options: f.options?.length ? f.options : (f.type === 'select' || f.type === 'multiselect' ? [''] : undefined),
         max_files: f.max_files || 1,
+        default_value: f.default_value || '',
       }))
     }
   } finally {
@@ -364,6 +416,7 @@ async function save() {
     placeholder: f.placeholder.trim() || undefined,
     options: f.type === 'select' || f.type === 'multiselect' ? f.options : undefined,
     max_files: f.type === 'file' ? f.max_files : undefined,
+    default_value: f.type === 'file' ? undefined : (f.default_value?.trim() || undefined),
   }))
   // 新建字段的 key 由后端生成；判重字段若是新建字段（以 uid: 前缀识别），
   // 用其保存后返回的真实 key 回填。先以 uid 占位，创建成功后再一次性更新。
@@ -383,6 +436,7 @@ async function save() {
         fields: payloadFields,
         deadline,
         allow_edit: form.allow_edit,
+        require_review: form.require_review,
         dedup_field: dedupField,
         dedup_strategy: form.dedup_strategy,
         after_message: form.after_message,
@@ -399,6 +453,7 @@ async function save() {
               fields: createdFields,
               deadline,
               allow_edit: form.allow_edit,
+              require_review: form.require_review,
               dedup_field: target.key,
               dedup_strategy: form.dedup_strategy,
               after_message: form.after_message,
@@ -421,6 +476,7 @@ async function save() {
         description: form.description,
         deadline,
         allow_edit: form.allow_edit,
+        require_review: form.require_review,
         after_message: form.after_message,
       }
       if (!locked.value) {

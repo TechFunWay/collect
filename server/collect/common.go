@@ -143,10 +143,11 @@ func ipOf(c *gin.Context) string {
 }
 
 // touch 更新提交的 UpdatedAt（覆盖/修改场景手动保存并刷新）。
-func touchResp(db *gorm.DB, resp *Response, values string, dedup string) error {
+// status 传 initialRecordStatus(coll)：搜集关掉审核时修改后直接仍算有效。
+func touchResp(db *gorm.DB, resp *Response, values string, dedup string, status string) error {
 	resp.Values = values
 	resp.DedupValue = dedup
-	resp.Status = RecordStatusPending
+	resp.Status = status
 	resp.ReviewNote = ""
 	resp.UpdatedAt = time.Now()
 	return db.Save(resp).Error

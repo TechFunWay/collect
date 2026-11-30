@@ -156,11 +156,12 @@
       <div class="space-y-4">
         <div class="flex gap-2">
           <input class="input-field flex-1" readonly :value="shareLink" />
-          <button class="btn-brand shrink-0" @click="copy(shareLink)">复制</button>
+          <button class="btn-brand shrink-0" @click="copy(shareLink)">{{ copiedHint === '已复制' ? '已复制' : '复制' }}</button>
         </div>
         <div class="flex justify-center">
           <img v-if="shareVisible" :src="qrcodeUrl(shareLink)" alt="填写二维码" class="w-52 h-52 rounded-xl border border-border" />
         </div>
+        <p v-if="copiedHint && copiedHint !== '已复制'" class="text-xs text-red-500">{{ copiedHint }}</p>
         <p class="text-xs text-muted-foreground text-center">队员手机扫码或打开链接即可填写，无需注册登录</p>
         <div v-if="coll?.allow_edit" class="rounded-xl bg-muted p-3 text-xs text-muted-foreground">
           已开启「允许修改」：填写者提交后凭修改码可修改自己的提交；你也可以用链接 + 修改码代为修改。
@@ -322,6 +323,7 @@ import {
 import { useAuthStore } from '../stores/auth'
 import { useRecordReview } from '../composables/useRecordReview'
 import { formatDateTime } from '../utils/datetime'
+import { copyText } from '../utils/clipboard'
 
 const route = useRoute()
 const router = useRouter()
@@ -516,9 +518,9 @@ async function runRoster() {
   }
 }
 
-function copyMissing() {
+async function copyMissing() {
   if (!rosterResult.value) return
-  navigator.clipboard?.writeText(rosterResult.value.missing.join('\n')).catch(() => {})
+  await copyText(rosterResult.value.missing.join('\n'))
 }
 
 // ---- 统计面板 ----
@@ -599,8 +601,16 @@ function showDetail(r: RecordItem) {
   detailVisible.value = true
 }
 
-function copy(text: string) {
-  navigator.clipboard?.writeText(text).catch(() => {})
+// 复制分享链接：非 HTTPS 环境下 navigator.clipboard 不可用，走 copyText 的降级路径。
+// 复制成功/失败都给按钮文案反馈，失败要提示手动复制，不能假装成功。
+const copiedHint = ref('')
+let copiedTimer: number | undefined
+
+async function copy(text: string) {
+  const ok = await copyText(text)
+  copiedHint.value = ok ? '已复制' : '复制失败，请手动选择链接复制'
+  window.clearTimeout(copiedTimer)
+  copiedTimer = window.setTimeout(() => (copiedHint.value = ''), ok ? 1800 : 4000)
 }
 
 // ---- 实时刷新（SSE）----

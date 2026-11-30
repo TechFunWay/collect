@@ -12,6 +12,28 @@ html {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* 原生下拉的展开面板由系统绘制，不继承页面配色：暗色主题下不显式指定的话
+   会变成白底 + 浅色文字，选项几乎看不清（2026-11-30 用户反馈搜集记录页）。
+   这里按主题把背景与文字一起定死，两种主题都要能读。 */
+select option,
+select optgroup {
+  background-color: #ffffff;
+  color: #1f2937;
+}
+
+.dark select option,
+.dark select optgroup {
+  background-color: #1c2530;
+  color: #e5e7eb;
+}
+
+/* 部分 Chromium 版本对已选中的 option 会用系统高亮色，暗色下同样要压住。 */
+.dark select option:checked,
+.dark select option:hover {
+  background-color: #2b3746;
+  color: #f3f4f6;
+}
+
 body {
   @apply text-foreground;
   background-color: rgb(var(--color-background));

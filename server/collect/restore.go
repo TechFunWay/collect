@@ -365,4 +365,3 @@ func quotedNames(cols []colInfo) string {
 func quoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
-

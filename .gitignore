@@ -1,9 +1,77 @@
-.DS_Store
-release/
-node_modules/
-web/dist/
-server/collect.db
-*.db
+# Binaries
+# /server/collect 本意是忽略编译产物，但会连同同名源码目录一起忽略，
+# 导致 server/collect/ 下新增文件被 git 静默隐身；先忽略、再用否定规则
+# 把源码目录及其内容重新纳入。
+/server/collect
+!/server/collect/
+!/server/collect/**
+# 但 server/collect/server 是 `go build -o server` 之类的误编译产物，
+# 上面的否定规则会把它一并放行，单独挡掉。
+/server/collect/server
+server/collect-*
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Data
+server/data/
 data/
+dev/data/
+*.db
+*.db-journal
+
+# Frontend dependencies and build output
+web/node_modules/
+web/dist/
+
+# Compiled frontend served by the backend (run `make build-frontend` to regenerate)
+server/static/dist/
+
+# Agent / IDE side artifacts (kept out of git)
+.omo/
+.playwright-mcp/
+memory/
+.claude/*
+!.claude/skills/
+.opencode/
+
+# Build output
 dev/
-tmp/
+build/
+release/
+dist/
+*.tar.gz
+*.zip
+*.fpk
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+
+# ---------- 本地临时目录 ----------
+# 临时测试与调试文件统一放这里，目录内内容不入库（仅保留 .gitkeep 占位）
+tmp/*
+!tmp/.gitkeep
+
+# AI 工具本地目录
+.zcode/
+.mimocode/
+
+# 本地多平台构建用的临时 Dockerfile（改写镜像源），不入库
+Dockerfile.build-tmp

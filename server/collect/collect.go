@@ -31,15 +31,18 @@ const (
 // Collection 搜集：字段定义的快照随搜集保存，提交后冻结（见 collection.go），
 // 保证任何时刻都能按 Fields 渲染出全部回收数据。
 type Collection struct {
-	ID            uint           `gorm:"primarykey" json:"id"`
-	UserID        uint           `gorm:"index;not null" json:"user_id"`
-	Token         string         `gorm:"uniqueIndex;size:32;not null" json:"token"`
-	Title         string         `gorm:"not null" json:"title"`
-	Description   string         `json:"description"`
-	Fields        string         `gorm:"type:text" json:"-"`
-	Status        string         `gorm:"index;default:open" json:"status"`
-	Deadline      *time.Time     `json:"deadline"` // 截止时间；nil 表示不限
-	AllowEdit     bool           `gorm:"default:true" json:"allow_edit"`
+	ID          uint       `gorm:"primarykey" json:"id"`
+	UserID      uint       `gorm:"index;not null" json:"user_id"`
+	Token       string     `gorm:"uniqueIndex;size:32;not null" json:"token"`
+	Title       string     `gorm:"not null" json:"title"`
+	Description string     `json:"description"`
+	Fields      string     `gorm:"type:text" json:"-"`
+	Status      string     `gorm:"index;default:open" json:"status"`
+	Deadline    *time.Time `json:"deadline"` // 截止时间；nil 表示不限
+	AllowEdit   bool       `gorm:"default:true" json:"allow_edit"`
+	// RequireReview 提交后是否需要组织者审核。关掉时新提交直接置为「有效」，
+	// 省掉人工逐条通过的步骤（报名、签到这类无需甄别的场景）。
+	RequireReview bool           `gorm:"default:true" json:"require_review"`
 	DedupField    string         `gorm:"size:32;default:''" json:"dedup_field"`
 	DedupStrategy string         `gorm:"size:16;default:allow" json:"dedup_strategy"`
 	AfterMessage  string         `gorm:"default:''" json:"after_message"` // 提交成功页展示的回执提示
@@ -162,6 +165,7 @@ func setupRoutes(api *gin.RouterGroup, db *gorm.DB) {
 	api.PUT("/collect/collections/:id", handleUpdateCollection(db))
 	api.DELETE("/collect/collections/:id", handleDeleteCollection(db))
 	api.POST("/collect/collections/:id/reset-token", handleResetToken(db))
+	api.POST("/collect/collections/:id/copy", handleCopyCollection(db))
 
 	api.GET("/collect/collections/:id/responses", handleListResponses(db))
 	api.DELETE("/collect/responses/:id", handleDeleteResponse(db))

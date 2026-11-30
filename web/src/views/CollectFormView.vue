@@ -33,11 +33,14 @@
             <p class="text-sm text-foreground whitespace-pre-wrap">{{ form.after_message }}</p>
           </div>
 
-          <div v-if="form.allow_edit" class="mt-6 rounded-xl bg-muted p-4 text-left">
-            <p class="text-sm font-medium text-foreground">想修改？记住这串修改码：</p>
+          <div v-if="form.allow_edit || form.require_review" class="mt-6 rounded-xl bg-muted p-4 text-left">
+            <p class="text-sm font-medium text-foreground">{{ canModify ? '想修改？记住这串修改码：' : '记住这串查看码：' }}</p>
             <p class="mt-2 text-center text-3xl font-display font-extrabold tracking-[0.3em] text-brand-600 dark:text-brand-400 select-all">{{ editCode }}</p>
-            <p class="text-xs text-muted-foreground mt-3">把当前页面链接分享给自己（或收藏本页），打开后凭修改码即可查看并修改这次提交；也可以把修改码连同链接一起告诉组织者代为修改。</p>
-            <button type="button" class="btn-brand w-full mt-3" @click="copyEditLink">复制我的填写链接</button>
+            <p class="text-xs text-muted-foreground mt-3">
+              <template v-if="canModify">把当前页面链接分享给自己（或收藏本页），打开后凭修改码即可查看并修改这次提交；也可以把修改码连同链接一起告诉组织者代为修改。</template>
+              <template v-else>这次提交已直接生效，凭这串查看码可以查看自己填过的内容（组织者未开放修改，如需变更请联系组织者）。把当前页面链接收藏起来，下次打开输入查看码即可。</template>
+            </p>
+            <button type="button" class="btn-brand w-full mt-3" @click="copyEditLink">{{ canModify ? '复制我的填写链接' : '复制我的查看链接' }}</button>
           </div>
 
           <button v-if="!editMode" type="button" class="btn-secondary mt-6 !px-6" @click="submitted = false; loadForm()">再填一份</button>
@@ -68,29 +71,37 @@
           </div>
 
           <div v-if="locked" class="surface rounded-2xl p-8 text-center">
-            <p class="text-lg font-bold text-foreground">该提交已审核通过</p>
-            <p class="text-sm text-muted-foreground mt-2">已审核通过的记录不能再修改，如需变更请联系组织者。</p>
+            <p class="text-lg font-bold text-foreground">该提交已生效</p>
+            <p class="text-sm text-muted-foreground mt-2">已生效的记录不能再修改，只能查看；如需变更请联系组织者。</p>
           </div>
 
-          <form v-else class="surface rounded-2xl p-5 sm:p-6 space-y-5" @submit.prevent="submit">
-            <FieldRenderer
-              v-for="f in form.fields"
-              :key="f.key"
-              :ref="(el) => (rendererRefs[f.key] = el as InstanceType<typeof FieldRenderer>)"
-              :field="f"
-              :token="token"
-              :edit-code="code"
-              v-model="localValues[f.key]"
-            />
+          <div v-else class="space-y-4">
+            <div v-if="readOnly" class="rounded-xl bg-brand-50 dark:bg-brand-500/10 border border-brand-100 dark:border-brand-500/20 px-4 py-3">
+              <p class="text-sm font-medium text-foreground">以下是你的提交内容（只读）</p>
+              <p class="text-xs text-muted-foreground mt-1">{{ form.allow_edit ? '这次提交已生效，内容不能再修改；如需变更请联系组织者。' : '组织者未开放修改，内容不能再修改；如需变更请联系组织者。' }}</p>
+            </div>
+            <form class="surface rounded-2xl p-5 sm:p-6 space-y-5" @submit.prevent="submit">
+              <fieldset :disabled="readOnly" class="space-y-5 border-0 p-0 m-0">
+                <FieldRenderer
+                  v-for="f in form.fields"
+                  :key="f.key"
+                  :ref="(el) => (rendererRefs[f.key] = el as InstanceType<typeof FieldRenderer>)"
+                  :field="f"
+                  :token="token"
+                  :edit-code="code"
+                  v-model="localValues[f.key]"
+                />
+              </fieldset>
 
-            <p v-if="submitError" class="text-sm text-red-500">{{ submitError }}</p>
+              <p v-if="submitError" class="text-sm text-red-500">{{ submitError }}</p>
 
-            <button type="submit" class="btn-brand w-full !py-3 text-base" :disabled="busy || (form.status !== 'open' && !editMode)">
-              <span v-if="busy">{{ editMode ? '保存中…' : '提交中…' }}</span>
-              <span v-else-if="editMode">保存修改</span>
-              <span v-else>提交</span>
-            </button>
-          </form>
+              <button v-if="!readOnly" type="submit" class="btn-brand w-full !py-3 text-base" :disabled="busy || (form.status !== 'open' && !editMode)">
+                <span v-if="busy">{{ editMode ? '保存中…' : '提交中…' }}</span>
+                <span v-else-if="editMode">保存修改</span>
+                <span v-else>提交</span>
+              </button>
+            </form>
+          </div>
         </template>
       </template>
     </main>
@@ -102,6 +113,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import FieldRenderer from '../components/collect/FieldRenderer.vue'
 import { formatDateTime } from '../utils/datetime'
+import { copyText } from '../utils/clipboard'
 import {
   getPublicForm,
   getMyResponse,
@@ -131,8 +143,21 @@ const busy = ref(false)
 const recordStatus = ref<RecordStatus | ''>('')
 const reviewNote = ref('')
 const locked = ref(false)
+/** 只读查看模式：凭码回填了内容但不允许保存 */
+const readOnly = ref(false)
+
+// 提交成功后能不能凭码改：搜集要开放修改；需要审核时，有效记录已人工确认过不能再改。
+// 免审核的搜集提交即为有效，但只要组织者没关「允许修改」，填写者可以一直改。
+const canModify = computed(() => {
+  if (!form.value?.allow_edit) return false
+  if (!form.value?.require_review) return true
+  return normalizeStatus(recordStatus.value) !== 'valid'
+})
 
 const banner = computed(() => {
+  if (readOnly.value) {
+    return form.value?.allow_edit ? '只读查看：这次提交已生效，内容不能再修改。' : '只读查看：组织者未开放修改，内容不能再修改。'
+  }
   if (!form.value) return ''
   if (form.value.status === 'closed') return '组织者已关闭这个搜集，无法再提交。'
   if (form.value.status === 'expired') return '已过截止时间，无法再提交。'
@@ -159,6 +184,9 @@ async function loadForm() {
       if (code.value) {
         editMode.value = true
         await loadMine()
+      } else {
+        // 新填写：把设计时设的默认值预填进来（编辑模式用已提交的值覆盖）。
+        applyDefaults()
       }
     } else {
       notFound.value = true
@@ -172,6 +200,25 @@ async function loadForm() {
   }
 }
 
+// applyDefaults 把字段定义里的 default_value 铺到表单初值上。
+// 多选拆成数组，数字转 number；附件不支持默认值。
+function applyDefaults() {
+  for (const f of form.value?.fields || []) {
+    if (f.type === 'file') continue
+    const raw = (f.default_value || '').trim()
+    if (!raw) continue
+    if (f.type === 'multiselect') {
+      const picked = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+      localValues[f.key] = picked
+    } else if (f.type === 'number') {
+      const n = Number(raw)
+      localValues[f.key] = Number.isNaN(n) ? raw : n
+    } else {
+      localValues[f.key] = raw
+    }
+  }
+}
+
 async function loadMine() {
   try {
     const res = await getMyResponse(token.value, code.value)
@@ -179,6 +226,13 @@ async function loadMine() {
       const data = res.data.data
       recordStatus.value = data.status || ''
       reviewNote.value = data.review_note || ''
+      // 只读的两种情形：
+      // 1. 组织者关掉了「允许修改」——谁来都不能改，只能看；
+      // 2. 需审核的搜集里记录已是有效（人工确认过），冻结。
+      // 免审核的搜集，有效只是默认结果，只要还开着「允许修改」就能一直改。
+      const reviewLocked = normalizeStatus(data.status) === 'valid' && !!form.value?.require_review
+      readOnly.value = !form.value?.allow_edit || reviewLocked
+      if (readOnly.value) locked.value = false
       // 服务端返回的值直接回填；附件字段换成 {key,name,size} 供编辑。
       for (const f of data.fields || []) {
         const v = data.values?.[f.key]
@@ -262,10 +316,11 @@ async function submit() {
     if (res.data?.code === 0) {
       if (editMode.value) {
         editCode.value = code.value
-        recordStatus.value = 'pending'
+        recordStatus.value = form.value.require_review ? 'pending' : 'valid'
         reviewNote.value = ''
       } else {
         editCode.value = res.data.data.edit_code || ''
+        recordStatus.value = form.value.require_review ? 'pending' : 'valid'
       }
       submitted.value = true
       window.scrollTo({ top: 0 })
@@ -280,11 +335,17 @@ async function submit() {
   }
 }
 
+// 后端状态归一：老数据可能有空值，按「待审」处理。
+function normalizeStatus(s: unknown): RecordStatus {
+  return s === 'valid' || s === 'invalid' || s === 'pending' ? s : 'pending'
+}
+
 function copyEditLink() {
   // BASE_URL 兼容飞牛网关部署（/app/techfunway-collect/）与直连部署（/）。
   const base = import.meta.env.BASE_URL || '/'
   const url = `${window.location.origin}${base}f/${token.value}?code=${editCode.value}`
-  navigator.clipboard?.writeText(url).catch(() => {})
+  // 查看码与修改码是同一个码，区别只在这条记录能不能改。
+  copyText(url)
 }
 
 onMounted(loadForm)

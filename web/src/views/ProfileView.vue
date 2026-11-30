@@ -108,6 +108,7 @@ import { useAuthStore } from '../stores/auth'
 import { changePassword, regenerateAPIKey } from '../api/auth'
 import { getSecurityQuestions, setSecurityQuestions } from '../api/security'
 import { passwordValidationError } from '../utils/password'
+import { copyText } from '../utils/clipboard'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -229,10 +230,11 @@ async function handleRegenerateApiKey() {
   }
 }
 
-function copyApiKey() {
-  navigator.clipboard.writeText(apiKey.value)
-  apiKeyMsg.value = '已复制到剪贴板'
-  apiKeySuccess.value = true
-  setTimeout(() => { apiKeyMsg.value = '' }, 2000)
+async function copyApiKey() {
+  // 非 HTTPS 环境下 navigator.clipboard 不可用，必须走降级路径并如实反馈结果。
+  const ok = await copyText(apiKey.value)
+  apiKeyMsg.value = ok ? '已复制到剪贴板' : '复制失败，请手动选择密钥复制'
+  apiKeySuccess.value = ok
+  setTimeout(() => { apiKeyMsg.value = '' }, ok ? 2000 : 4000)
 }
 </script>

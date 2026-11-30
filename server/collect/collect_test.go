@@ -142,11 +142,15 @@ func createCollectionForTest(t *testing.T, r *gin.Engine, user int, mutate func(
 	if mutate != nil {
 		mutate(&payload)
 	}
-	w, parsed := doJSON(t, r, http.MethodPost, "/api/collect/collections", user, gin.H{
+	body := gin.H{
 		"title": payload.Title, "description": payload.Description,
 		"fields": payload.Fields, "allow_edit": payload.AllowEdit,
 		"dedup_field": payload.DedupField, "dedup_strategy": payload.DedupStrategy,
-	})
+	}
+	if payload.RequireReview != nil {
+		body["require_review"] = *payload.RequireReview
+	}
+	w, parsed := doJSON(t, r, http.MethodPost, "/api/collect/collections", user, body)
 	if w.Code != http.StatusOK {
 		t.Fatalf("create collection: %d %s", w.Code, w.Body.String())
 	}

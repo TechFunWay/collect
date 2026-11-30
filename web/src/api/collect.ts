@@ -21,6 +21,8 @@ export interface CollectField {
   placeholder?: string
   options?: string[]
   max_files?: number
+  /** 填写页预填的默认值（附件字段不支持） */
+  default_value?: string
 }
 
 export type DedupStrategy = 'allow' | 'reject' | 'overwrite'
@@ -41,6 +43,8 @@ export interface Collection {
   status: 'open' | 'closed'
   deadline: string | null
   allow_edit: boolean
+  /** 提交后是否需要组织者审核；关闭时新提交直接算「有效」 */
+  require_review: boolean
   dedup_field: string
   dedup_strategy: DedupStrategy
   after_message: string
@@ -183,6 +187,8 @@ export interface PublicForm {
   status: 'open' | 'closed' | 'expired'
   deadline: string | null
   allow_edit: boolean
+  /** 是否需要审核：关掉时提交即为「有效」，码只用于查看 */
+  require_review: boolean
   after_message: string
 }
 
@@ -202,6 +208,7 @@ export interface CollectionPayload {
   fields: CollectField[]
   deadline: string | null
   allow_edit: boolean
+  require_review: boolean
   dedup_field: string
   dedup_strategy: DedupStrategy
   after_message?: string
@@ -213,6 +220,11 @@ export function createCollection(payload: CollectionPayload) {
 
 export function updateCollection(id: number | string, payload: Partial<CollectionPayload> & { status?: string }) {
   return request.put(`/api/collect/collections/${id}`, payload)
+}
+
+/** 复制搜集：结构设置照抄，不带任何提交明细 */
+export function copyCollection(id: number | string) {
+  return request.post(`/api/collect/collections/${id}/copy`)
 }
 
 export function deleteCollection(id: number) {

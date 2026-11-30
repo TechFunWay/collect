@@ -28,12 +28,12 @@ const shareBaseConfigKey = "collect_share_base"
 
 func init() {
 	sysconfig.RegisterConfig(sysconfig.ConfigDef{
-		Key:  shareBaseConfigKey,
-		Scope: sysconfig.ScopeSystem,
-		Type: sysconfig.TypeString,
-		Default: "",
-		Group: "collect",
-		Label: "分享链接基址",
+		Key:         shareBaseConfigKey,
+		Scope:       sysconfig.ScopeSystem,
+		Type:        sysconfig.TypeString,
+		Default:     "",
+		Group:       "collect",
+		Label:       "分享链接基址",
 		Description: "分享给队员的填写链接用哪个域名开头。留空自动推导：网关域上沿用你当前访问飞牛的地址（DDNS 域名会自动用上），端口换成应用端口；直连端口上用当前访问地址。队员不在同一网络时，把公网地址填到这里，如 http://pai.example.com:8912（飞牛包会自动补 /app/techfunway-collect）",
 	})
 }
