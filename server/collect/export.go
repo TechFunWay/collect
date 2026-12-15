@@ -38,8 +38,12 @@ func handleExport(db *gorm.DB) gin.HandlerFunc {
 			like := "%" + escapeLike(q) + "%"
 			query = query.Where("(`dedup_value` LIKE ? ESCAPE '\\' OR `values` LIKE ? ESCAPE '\\')", like, like)
 		}
+		// 按当前排序导出：用户在列表里怎么排，导出来就什么顺序。
+		// 注意导出默认与列表一致（提交时间降序），不另外定默认值，
+		// 否则「看到的」和「导出的」会不一致。
+		sortSpec := parseRecordSort(c)
 		var rows []Response
-		if err := query.Order("submitted_at ASC, id ASC").Find(&rows).Error; err != nil {
+		if err := query.Order(sortSpec.OrderBy()).Find(&rows).Error; err != nil {
 			response.ErrorInternal(c, "查询失败")
 			return
 		}

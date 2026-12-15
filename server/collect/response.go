@@ -48,8 +48,10 @@ func handleListResponses(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		// 排序走统一解析，与导出、打印保持一致
+		sortSpec := parseRecordSort(c)
 		var rows []Response
-		if err := query.Order("submitted_at DESC, id DESC").
+		if err := query.Order(sortSpec.OrderBy()).
 			Offset(utils.Offset(page, pageSize)).
 			Limit(pageSize).
 			Find(&rows).Error; err != nil {

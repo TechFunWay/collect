@@ -90,6 +90,8 @@ async function handleSave(key: string, value: string) {
       listRef.value?.markSaved(key)
       if (key === 'theme_mode') {
         const themeStore = useThemeStore()
+        // 服务端已是权威值，清掉「本地显式选择」标记，避免换设备时被旧本地值顶回来
+        themeStore.clearManualChoice()
         if (themeStore.mode !== value) {
           themeStore.setMode(value as 'light' | 'dark' | 'system')
         }

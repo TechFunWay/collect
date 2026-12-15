@@ -15,7 +15,7 @@ help:
 	@echo "  start           Start the server directly"
 	@echo "  build           Build frontend + backend"
 	@echo "  build-frontend  Build frontend only"
-	@echo "  build-backend   Build backend only"
+	@echo "  build-backend   Build backend only (输出 build/collect)"
 	@echo "  build-linux     Build for linux/amd64"
 	@echo "  build-docker    Build Docker image"
 	@echo "  build-all       Build for all platforms"
@@ -47,18 +47,20 @@ build-frontend:
 	cp -r web/dist server/static/dist
 
 build-backend:
-	cd server && go build -ldflags "$(LDFLAGS)" -o $(APP_NAME) .
+	mkdir -p build && cd server && go build -ldflags "$(LDFLAGS)" -o ../build/$(APP_NAME) .
+	@echo "后端产物: build/$(APP_NAME)（不能写 -o $(APP_NAME)：server/$(APP_NAME) 是同名业务包目录，Go 会把二进制塞进那个目录；此处对齐 contract / medcare / worklog 的写法）"
+
+# Linux 交叉编译用本机 zig cc，不用 Docker（2026-12-06 用户定调：Docker 只用于镜像构建）。
+# Apple Silicon 上 docker --platform linux/amd64 走 QEMU，go build 会随机 SIGSEGV。
+ZIG ?= $(firstword $(wildcard $(CURDIR)/../tmp/tools/zig-*/zig) $(wildcard $(HOME)/tools/zig/zig))
+# zig 默认把缓存写到 $HOME/.cache/zig；DSH 里 HOME 不可写，显式指到仓库同级 tmp/。
+ZIG_CACHE ?= $(CURDIR)/../tmp/tools/zig-cache
 
 build-linux:
-	docker run --rm \
-		-v "$(CURDIR)/server:/src" \
-		-v "go-build-cache:/root/.cache/go-build" \
-		-v "go-mod-cache:/go/pkg/mod" \
-		-w /src \
-		--platform linux/amd64 \
-		-e "LDFLAGS=$(LDFLAGS)" \
-		golang:1.26-alpine \
-		sh -c 'apk add --no-cache gcc musl-dev && CGO_ENABLED=1 go build -ldflags "$$LDFLAGS -extldflags -static" -o smallgo-linux-amd64 .'
+	@test -x "$(ZIG)" || { echo "未找到 zig：brew install zig，或 make build-linux ZIG=/path/to/zig"; exit 1; }
+	cd server && ZIG_GLOBAL_CACHE_DIR="$(ZIG_CACHE)" ZIG_LOCAL_CACHE_DIR="$(ZIG_CACHE)" \
+		CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CC="$(ZIG) cc -target x86_64-linux-musl" \
+		go build -ldflags "$(LDFLAGS) -extldflags -static" -o smallgo-linux-amd64 .
 
 build-docker:
 	docker build --build-arg VERSION=$(VERSION) --build-arg BUILD_TIME=$(BUILD_TIME) --build-arg GIT_COMMIT=$(GIT_COMMIT) -t techfunways/$(APP_NAME):$(VERSION) .
@@ -70,7 +72,7 @@ fnpack:
 	bash scripts/build-fnpack.sh
 
 clean:
-	rm -f server/$(APP_NAME) server/$(APP_NAME)-*
+	rm -f server/$(APP_NAME)-*
 	rm -rf server/static/dist
 	rm -rf web/dist
 	rm -rf build/

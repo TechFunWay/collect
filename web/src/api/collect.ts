@@ -23,6 +23,40 @@ export interface CollectField {
   max_files?: number
   /** 填写页预填的默认值（附件字段不支持） */
   default_value?: string
+  /** 标记为扫码维度字段：取值由二维码短码决定，一个表单可有多维度 */
+  dimension?: boolean
+  /** 扫码进入时该维度字段是否只读，默认锁定 */
+  lock_on_scan?: boolean
+  /** 关联的数据集 id。非 0 时选项由数据集提供（保存时快照进 options） */
+  dataset_id?: number
+}
+
+/** 数据集：可复用的选项库，供单选/多选字段关联 */
+export interface Dataset {
+  id: number
+  name: string
+  note: string
+  item_count: number
+  usage_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface DatasetDetail extends Dataset {
+  items: string[]
+}
+
+/** 维度组合：一个表单下若干维度字段的取值组合，对应一张短码二维码 */
+export interface CollectUnit {
+  id: number
+  collection_id: number
+  code: string
+  label: string
+  status: 'active' | 'disabled'
+  values?: Record<string, unknown>
+  submit_count?: number
+  created_at: string
+  updated_at: string
 }
 
 export type DedupStrategy = 'allow' | 'reject' | 'overwrite'
@@ -47,6 +81,10 @@ export interface Collection {
   require_review: boolean
   dedup_field: string
   dedup_strategy: DedupStrategy
+  /** 判重范围：空=全表判重；unit=按维度组合分别判重 */
+  dedup_scope?: '' | 'unit'
+  /** 按天判重：同一组合每天只允许一条 */
+  dedup_daily?: boolean
   after_message: string
   response_count: number
   fields?: CollectField[]
@@ -82,10 +120,18 @@ export interface RecordItem extends ResponseItem {
   fields: CollectField[]
 }
 
+/** 记录排序字段（与后端白名单一致） */
+export type RecordSortField = 'submitted' | 'updated' | 'status' | 'collection'
+export type RecordSortOrder = 'asc' | 'desc'
+
 export interface RecordQuery {
   collection_id?: number | string
   status?: RecordStatus | ''
   q?: string
+  /** 排序字段，与后端白名单一致 */
+  sort?: RecordSortField
+  /** 排序方向 */
+  order?: RecordSortOrder
   page?: number
   pageSize?: number
 }
@@ -211,6 +257,8 @@ export interface CollectionPayload {
   require_review: boolean
   dedup_field: string
   dedup_strategy: DedupStrategy
+  dedup_scope?: '' | 'unit'
+  dedup_daily?: boolean
   after_message?: string
 }
 
@@ -231,13 +279,159 @@ export function deleteCollection(id: number) {
   return request.delete(`/api/collect/collections/${id}`)
 }
 
+// ---- 数据集（可复用的选项库）----
+
+export function listDatasets(params: { page?: number; page_size?: number; q?: string } = {}) {
+  return request.get('/api/collect/datasets', { params })
+}
+
+export function getDataset(id: number | string) {
+  return request.get(`/api/collect/datasets/${id}`)
+}
+
+export function createDataset(payload: { name: string; note?: string; items?: string[]; text?: string }) {
+  return request.post('/api/collect/datasets', payload)
+}
+
+export function updateDataset(id: number | string, payload: { name?: string; note?: string; items?: string[]; text?: string }) {
+  return request.put(`/api/collect/datasets/${id}`, payload)
+}
+
+export function deleteDataset(id: number | string) {
+  return request.delete(`/api/collect/datasets/${id}`)
+}
+
+export function importDatasetItems(id: number | string, text: string) {
+  return request.post(`/api/collect/datasets/${id}/import`, { text })
+}
+
+/** 数据集条目（独立表后每条有稳定 id） */
+export interface DatasetItemRow {
+  id: number
+  dataset_id: number
+  value: string
+  sort_order: number
+}
+
+export function listDatasetItems(id: number | string, params: { page?: number; page_size?: number; q?: string } = {}) {
+  return request.get(`/api/collect/datasets/${id}/items`, { params })
+}
+
+export function createDatasetItem(id: number | string, value: string) {
+  return request.post(`/api/collect/datasets/${id}/items`, { value })
+}
+
+export function updateDatasetItem(id: number | string, itemId: number, value: string) {
+  return request.put(`/api/collect/datasets/${id}/items/${itemId}`, { value })
+}
+
+export function deleteDatasetItem(id: number | string, itemId: number) {
+  return request.delete(`/api/collect/datasets/${id}/items/${itemId}`)
+}
+
+/** 反查：哪些表单引用了这个数据集 */
+export function getDatasetUsage(id: number | string) {
+  return request.get(`/api/collect/datasets/${id}/usage`)
+}
+
+/** 解析上传的 Excel/CSV，返回表头与预览行（不写库） */
+export function previewDatasetImport(id: number | string, file: File) {
+  const fd = new FormData()
+  fd.append('file', file)
+  return request.post(`/api/collect/datasets/${id}/import/preview`, fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}
+
+/** 按选定列把文件内容写入数据集；mode=replace 会清空原有条目 */
+export function importDatasetFile(
+  id: number | string,
+  file: File,
+  opts: { column: number; skipHeader: boolean; mode: 'append' | 'replace' },
+) {
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('column', String(opts.column))
+  fd.append('skip_header', opts.skipHeader ? 'true' : 'false')
+  fd.append('mode', opts.mode)
+  return request.post(`/api/collect/datasets/${id}/import/file`, fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}
+
+// ---- 维度组合（扫码二维码背后的产品/车间等组合）----
+
+export function listUnits(collId: number | string, params: { page?: number; page_size?: number; q?: string; status?: string }) {
+  return request.get(`/api/collect/collections/${collId}/units`, { params })
+}
+
+export function createUnit(collId: number | string, payload: { values: Record<string, unknown>; label?: string }) {
+  return request.post(`/api/collect/collections/${collId}/units`, payload)
+}
+
+export function updateUnit(collId: number | string, unitId: number, payload: { values?: Record<string, unknown>; label?: string; status?: string }) {
+  return request.put(`/api/collect/collections/${collId}/units/${unitId}`, payload)
+}
+
+export function deleteUnit(collId: number | string, unitId: number) {
+  return request.delete(`/api/collect/collections/${collId}/units/${unitId}`)
+}
+
+export function importUnits(collId: number | string, text: string) {
+  return request.post(`/api/collect/collections/${collId}/units/import`, { text })
+}
+
+export function getUnitStats(collId: number | string) {
+  return request.get(`/api/collect/collections/${collId}/units/stats`)
+}
+
+/** 从数据集一键生成维度组合：fields 与 datasetIds 一一对应，多组取笛卡尔积 */
+export function generateUnitsFromDatasets(collId: number | string, fields: string[], datasetIds: number[]) {
+  return request.post(`/api/collect/collections/${collId}/units/generate`, {
+    fields,
+    dataset_ids: datasetIds,
+  })
+}
+
+/** 扫码短码：公开接口，不需要登录 */
+export function getScanForm(code: string) {
+  return request.get(`/api/collect/scan/${code}`)
+}
+
+export function submitScanForm(code: string, values: Record<string, unknown>) {
+  return request.post(`/api/collect/scan/${code}`, { values })
+}
+
+export function getScanMine(code: string, editCode: string) {
+  return request.get(`/api/collect/scan/${code}/mine`, { params: { code: editCode } })
+}
+
+export function updateScanMine(code: string, editCode: string, values: Record<string, unknown>) {
+  return request.put(`/api/collect/scan/${code}/mine?code=${encodeURIComponent(editCode)}`, { values })
+}
+
 export function resetToken(id: number) {
   return request.post(`/api/collect/collections/${id}/reset-token`)
 }
 
-export function listResponses(id: number | string, page = 1, pageSize = 20, q = '', status: RecordStatus | '' = '') {
+export function listResponses(
+  id: number | string,
+  page = 1,
+  pageSize = 20,
+  q = '',
+  status: RecordStatus | '' = '',
+  sort: RecordSortField = 'submitted',
+  order: RecordSortOrder = 'desc',
+) {
   return request.get(`/api/collect/collections/${id}/responses`, {
-    params: { page, pageSize, ...(q.trim() ? { q: q.trim() } : {}), ...(status ? { status } : {}) },
+    params: {
+      page,
+      pageSize,
+      ...(q.trim() ? { q: q.trim() } : {}),
+      ...(status ? { status } : {}),
+      sort,
+      order,
+    },
   })
 }
 
@@ -395,25 +589,47 @@ export function batchDeleteResponses(ids: number[]) {
   return request.post('/api/collect/responses/batch-delete', { ids })
 }
 
+// 这些 URL 是直接给 <a href> / <img src> 用的，浏览器会自行发起请求，
+// 不经过 axios 的 baseURL，所以必须自己拼 BASE_URL 前缀。
+// 飞牛网关下应用挂在 /app/techfunway-collect/，漏了前缀就 404（二维码不显示、
+// 附件下载和打包 404）。
+const apiBase = () => import.meta.env.BASE_URL || '/'
+
 export function exportUrl(id: number, format: 'csv' | 'json', status: RecordStatus | '' = '', q = '') {
   const params = new URLSearchParams({ format })
   if (status) params.set('status', status)
   if (q.trim()) params.set('q', q.trim())
-  return `/api/collect/collections/${id}/export?${params.toString()}`
+  return `${apiBase()}api/collect/collections/${id}/export?${params.toString()}`
 }
 
 export function zipUrl(id: number) {
-  return `/api/collect/collections/${id}/attachments.zip`
+  return `${apiBase()}api/collect/collections/${id}/attachments.zip`
 }
 
 export function attachmentDownloadUrl(attachmentId: number) {
-  return `/api/collect/attachments/${attachmentId}/download`
+  return `${apiBase()}api/collect/attachments/${attachmentId}/download`
 }
 
 // 二维码走框架公开接口 /api/qrcode（带 IP 限流）：<img> 标签带不了
 // Authorization，业务侧认证接口对 img 不可用。
+// 只适合少量图片（填写页分享弹窗）。后台批量场景用下面的 fetchQRCodeBlob。
 export function qrcodeUrl(content: string) {
-  return `/api/qrcode?content=${encodeURIComponent(content)}`
+  return `${apiBase()}api/qrcode?content=${encodeURIComponent(content)}`
+}
+
+/**
+ * fetchQRCodeBlob 用 axios 取二维码图片（认证接口，不受公开组 IP 限流影响）。
+ *
+ * 为什么需要它：标签页一次要出几百张二维码，走公开接口会撞上
+ * 「每分钟 20 次」的 IP 限流（HTTP 429），整页二维码变空白。
+ * `<img src>` 又带不了 Authorization，所以改成用 axios 取回 blob、
+ * 再转成 objectURL 给 img 用——既带上了 token，也不占用公开限流额度。
+ */
+export function fetchQRCodeBlob(text: string, size = 480) {
+  return request.get<Blob>('/api/collect/qrcode-auth', {
+    params: { text, size },
+    responseType: 'blob',
+  })
 }
 
 // ---- 公开（免登录）接口 ----

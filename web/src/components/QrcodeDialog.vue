@@ -44,7 +44,8 @@ const qrUrl = ref('')
 
 watch(() => props.modelValue, async (val) => {
   if (val && props.content) {
-    qrUrl.value = `/api/qrcode?content=${encodeURIComponent(props.content)}&t=${Date.now()}`
+    // 带 BASE_URL 前缀，否则飞牛网关下 <img src> 会请求到根路径而 404
+    qrUrl.value = `${import.meta.env.BASE_URL}api/qrcode?content=${encodeURIComponent(props.content)}&t=${Date.now()}`
   } else {
     qrUrl.value = ''
   }

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { supportPromptState } from '../src/utils/support.ts'
 
-test('support on an older version does not suppress a new version prompt', () => {
+test('support on an older version keeps the banner but permanently suppresses auto prompts', () => {
   const state = supportPromptState({
     currentVersion: '2.0.0',
     supportedVersion: '1.0.0',
@@ -11,7 +11,7 @@ test('support on an older version does not suppress a new version prompt', () =>
   })
   assert.equal(state.donateSupported, false)
   assert.equal(state.bannerVisible, true)
-  assert.equal(state.autoPromptEligible, true)
+  assert.equal(state.autoPromptEligible, false)
 })
 
 test('current-version support and dismissal suppress their respective prompts', () => {

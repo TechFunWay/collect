@@ -29,7 +29,17 @@ type collectionPayload struct {
 	RequireReview *bool      `json:"require_review"`
 	DedupField    string     `json:"dedup_field"`
 	DedupStrategy string     `json:"dedup_strategy"`
+	DedupScope    string     `json:"dedup_scope"`
+	DedupDaily    bool       `json:"dedup_daily"`
 	AfterMessage  string     `json:"after_message"`
+}
+
+// normalizeDedupScope 规范化判重范围：只认 unit，其余一律按全表判重（空）。
+func normalizeDedupScope(s string) string {
+	if strings.TrimSpace(s) == DedupScopeUnit {
+		return DedupScopeUnit
+	}
+	return ""
 }
 
 // normalizeAfterMessage 校验提交后提示语：仅去首尾空白，内部换行保留。
@@ -90,7 +100,7 @@ func handleCreateCollection(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		fields, title, dedupField, dedupStrategy, err := validatePayload(req)
+		fields, title, dedupField, dedupStrategy, err := validatePayloadWithDB(db, currentUserID(c), req)
 		if err != nil {
 			response.ErrorBadRequest(c, err.Error())
 			return
@@ -114,6 +124,8 @@ func handleCreateCollection(db *gorm.DB) gin.HandlerFunc {
 			RequireReview: req.RequireReview == nil || *req.RequireReview,
 			DedupField:    dedupField,
 			DedupStrategy: dedupStrategy,
+			DedupScope:    normalizeDedupScope(req.DedupScope),
+			DedupDaily:    req.DedupDaily,
 			AfterMessage:  afterMessage,
 		}
 		if err := db.Create(&coll).Error; err != nil {
@@ -137,11 +149,23 @@ func handleCreateCollection(db *gorm.DB) gin.HandlerFunc {
 
 // validatePayload 通用于创建与更新的字段/判重校验，返回规范化结果。
 func validatePayload(req collectionPayload) ([]Field, string, string, string, error) {
+	return validatePayloadWithDB(nil, 0, req)
+}
+
+// validatePayloadWithDB 带数据集快照的校验：字段关联了数据集时，
+// 把该数据集当前的条目填进 Options 再走常规校验。
+//
+// db 为 nil 时退化为纯字段校验（单测与内部复用场景）。
+func validatePayloadWithDB(db *gorm.DB, userID uint, req collectionPayload) ([]Field, string, string, string, error) {
 	title := req.Title
 	if len([]rune(title)) == 0 || len([]rune(title)) > MaxTitleLen {
 		return nil, "", "", "", fmt.Errorf("标题不能为空且不超过 %d 字", MaxTitleLen)
 	}
-	fields, err := NormalizeFields(req.Fields)
+	fieldsIn := req.Fields
+	if db != nil && userID != 0 {
+		fieldsIn = applyDatasetOptions(db, userID, fieldsIn)
+	}
+	fields, err := NormalizeFields(fieldsIn)
 	if err != nil {
 		return nil, "", "", "", err
 	}
@@ -208,7 +232,8 @@ func handleUpdateCollection(db *gorm.DB) gin.HandlerFunc {
 		locked := collectionLocked(db, coll.ID)
 
 		// 字段定义与判重设置：锁定时若请求里带了这些键，直接拒绝。
-		structural := req["fields"] != nil || req["dedup_field"] != nil || req["dedup_strategy"] != nil
+		structural := req["fields"] != nil || req["dedup_field"] != nil || req["dedup_strategy"] != nil ||
+			req["dedup_scope"] != nil || req["dedup_daily"] != nil
 		if locked && structural {
 			response.Error(c, 409, 40901, "已有提交，字段定义已锁定，不能再修改字段与判重设置")
 			return
@@ -255,6 +280,22 @@ func handleUpdateCollection(db *gorm.DB) gin.HandlerFunc {
 			}
 			updates["require_review"] = requireReview
 		}
+		if raw, ok := req["dedup_scope"]; ok {
+			var scope string
+			if json.Unmarshal(raw, &scope) != nil {
+				response.ErrorBadRequest(c, "判重范围格式不正确")
+				return
+			}
+			updates["dedup_scope"] = normalizeDedupScope(scope)
+		}
+		if raw, ok := req["dedup_daily"]; ok {
+			var daily bool
+			if json.Unmarshal(raw, &daily) != nil {
+				response.ErrorBadRequest(c, "按天判重格式不正确")
+				return
+			}
+			updates["dedup_daily"] = daily
+		}
 		if raw, ok := req["status"]; ok {
 			var status string
 			if json.Unmarshal(raw, &status) != nil || (status != StatusOpen && status != StatusClosed) {
@@ -292,7 +333,7 @@ func handleUpdateCollection(db *gorm.DB) gin.HandlerFunc {
 				DedupField:    fieldsPayload.DedupField,
 				DedupStrategy: fieldsPayload.DedupStrategy,
 			}
-			fields, _, dedupField, dedupStrategy, err := validatePayload(payload)
+			fields, _, dedupField, dedupStrategy, err := validatePayloadWithDB(db, currentUserID(c), payload)
 			if err != nil {
 				response.ErrorBadRequest(c, err.Error())
 				return

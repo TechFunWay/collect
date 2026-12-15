@@ -36,11 +36,23 @@
             还没有字段，从右侧「添加字段」开始
           </div>
 
-          <div v-else class="space-y-3">
+          <div v-else class="space-y-3" :class="locked ? 'opacity-60' : ''">
+            <!-- 已有提交时字段被锁死，明确说明并禁用操作，
+                 避免用户改了半天、保存才发现被后端丢弃 -->
+            <div
+              v-if="locked"
+              class="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+            >
+              这个搜集已有提交，字段设置（含扫码维度、选项、判重）已锁定，不能再改。
+              如需调整，请
+              <RouterLink to="/admin/collect/edit/new" class="underline font-medium">新建一个搜集</RouterLink>
+              表单。
+            </div>
             <div
               v-for="(f, i) in fields"
               :key="f.uid"
               class="rounded-xl border border-border p-4 space-y-3"
+              :class="locked ? 'pointer-events-none select-none' : ''"
             >
               <div class="flex items-center gap-2">
                 <span class="w-6 h-6 rounded-lg bg-muted text-muted-foreground text-xs flex items-center justify-center shrink-0">{{ i + 1 }}</span>
@@ -69,7 +81,40 @@
                 </template>
 
                 <template v-if="f.type === 'select' || f.type === 'multiselect'">
-                  <div class="w-full space-y-2 pl-8">
+                  <!-- 选项来源：手填（少量）或关联数据集（成百上千个） -->
+                  <div class="w-full pl-8 flex flex-wrap items-center gap-2">
+                    <span class="text-xs text-muted-foreground">选项来源</span>
+                    <select
+                      :value="f.dataset_id || 0"
+                      class="input-field !w-auto !py-1.5 text-xs cursor-pointer"
+                      @change="onDatasetChange(f, ($event.target as HTMLSelectElement).value)"
+                    >
+                      <option :value="0">手填选项</option>
+                      <option v-for="ds in datasets" :key="ds.id" :value="ds.id">
+                        数据集：{{ ds.name }}（{{ ds.item_count }} 条）
+                      </option>
+                    </select>
+                    <RouterLink v-if="datasets.length === 0" to="/admin/datasets" class="text-xs text-brand-600 dark:text-brand-400 hover:underline">
+                      还没有数据集，去新建 →
+                    </RouterLink>
+                    <span v-if="f.dataset_id" class="text-xs text-verify">
+                      已关联，共 {{ f.options.length }} 条选项
+                    </span>
+                  </div>
+
+                  <!-- 关联数据集时：只展示摘要，不允许逐条改（改数据集本身） -->
+                  <div v-if="f.dataset_id" class="w-full pl-8 space-y-1.5">
+                    <div class="max-h-32 overflow-auto rounded-lg bg-muted/60 p-2 text-xs text-muted-foreground font-mono leading-relaxed">
+                      {{ f.options.join('、') || '（数据集为空）' }}
+                    </div>
+                    <p class="text-xs text-muted-foreground">
+                      选项来自数据集，改条目请去
+                      <RouterLink to="/admin/datasets" class="text-brand-600 dark:text-brand-400 hover:underline">数据集管理</RouterLink>；
+                      保存表单时会快照当时的条目。
+                    </p>
+                  </div>
+
+                  <div v-else class="w-full space-y-2 pl-8">
                     <div v-for="(option, optionIndex) in f.options" :key="optionIndex" class="flex items-center gap-2">
                       <span class="w-5 shrink-0 text-right text-xs text-muted-foreground">{{ optionIndex + 1 }}.</span>
                       <input
@@ -109,6 +154,23 @@
                     个文件
                   </label>
                 </template>
+
+                <!-- 扫码维度：勾上后该字段的取值由二维码短码决定，一个表单可有多维度 -->
+                <label
+                  v-if="f.type !== 'file'"
+                  class="inline-flex items-center gap-1.5 text-sm cursor-pointer"
+                  :class="f.dimension ? 'text-brand-600 dark:text-brand-400 font-medium' : 'text-foreground'"
+                >
+                  <input v-model="f.dimension" type="checkbox" class="accent-brand-600" />
+                  扫码维度
+                </label>
+                <label
+                  v-if="f.dimension && f.type !== 'file'"
+                  class="inline-flex items-center gap-1.5 text-sm text-foreground cursor-pointer"
+                >
+                  <input v-model="f.lock_on_scan" type="checkbox" class="accent-brand-600" />
+                  扫码后锁定
+                </label>
 
                 <!-- 默认值：填写页打开就带出来的内容（附件不支持） -->
                 <div v-if="f.type !== 'file'" class="flex w-full items-center gap-2 pl-8">
@@ -216,6 +278,25 @@
               </label>
             </div>
           </div>
+
+          <!-- 判重范围：有维度字段时才给「按维度组合判重」，否则每个产品会互相判重 -->
+          <div v-if="form.dedup_field && hasDimensionField" class="space-y-2">
+            <label class="flex items-start gap-2.5 cursor-pointer">
+              <input v-model="form.dedup_scope" type="checkbox" class="accent-brand-600 mt-0.5" :disabled="locked"
+                :true-value="'unit'" :false-value="''" />
+              <span class="text-sm text-foreground">
+                按维度组合分别判重
+                <span class="block text-xs text-muted-foreground mt-0.5">每个产品各自独立判重，否则第二个产品提交就会被当成重复</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2.5 cursor-pointer">
+              <input v-model="form.dedup_daily" type="checkbox" class="accent-brand-600 mt-0.5" :disabled="locked" />
+              <span class="text-sm text-foreground">
+                按天判重
+                <span class="block text-xs text-muted-foreground mt-0.5">同一组合每天只允许一条，第二天可以再交</span>
+              </span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -239,6 +320,9 @@ import PageHeader from '../components/PageHeader.vue'
 import {
   createCollection,
   getCollection,
+  getDataset,
+  listDatasets,
+  type Dataset,
   updateCollection,
   FIELD_TYPE_LABELS,
   FIELD_TYPE_ICONS,
@@ -254,6 +338,9 @@ interface DesignField extends CollectField {
   placeholder: string
   options: string[]
   default_value: string
+  dimension: boolean
+  lock_on_scan: boolean
+  dataset_id: number
 }
 
 const route = useRoute()
@@ -274,11 +361,39 @@ const form = reactive({
   require_review: true,
   dedup_field: '',
   dedup_strategy: 'allow' as DedupStrategy,
+  dedup_scope: '' as '' | 'unit',
+  dedup_daily: false,
   after_message: '',
 })
 
+// 有维度字段时才提供「按维度组合判重」选项
+const hasDimensionField = computed(() => fields.value.some((f) => f.dimension))
+
+// 可用数据集列表（字段选项可关联它们）
+const datasets = ref<Dataset[]>([])
+
+/** 切换选项来源：选数据集就把条目拉过来填进 options，选手填就保留当前内容 */
+async function onDatasetChange(f: DesignField, raw: string | number) {
+  const id = Number(raw) || 0
+  f.dataset_id = id
+  if (id === 0) {
+    // 回到手填：保留现有选项，用户可继续编辑
+    return
+  }
+  try {
+    const res = await getDataset(id)
+    if (res.data?.code === 0) {
+      f.options = res.data.data.items || []
+    }
+  } catch {
+    // 拉取失败时保持原样，保存时后端还会再快照一次
+  }
+}
+
 let uidSeq = 1
 const fields = ref<DesignField[]>([])
+// originalFields 加载时的字段快照，用于判断「已有提交」时用户是否改了字段
+const originalFields = ref<CollectField[]>([])
 const saveError = ref('')
 
 const addableTypes: FieldType[] = ['text', 'textarea', 'number', 'date', 'select', 'multiselect', 'file', 'phone', 'idcard']
@@ -298,6 +413,9 @@ function addField(type: FieldType) {
     options: type === 'select' || type === 'multiselect' ? [''] : undefined,
     max_files: 1,
     default_value: '',
+    dimension: false,
+    lock_on_scan: true,
+    dataset_id: 0,
   } as DesignField)
 }
 
@@ -357,6 +475,8 @@ async function load() {
       form.require_review = data.require_review !== false
       form.dedup_field = data.dedup_field || ''
       form.dedup_strategy = data.dedup_strategy || 'allow'
+      form.dedup_scope = data.dedup_scope === 'unit' ? 'unit' : ''
+      form.dedup_daily = !!data.dedup_daily
       form.after_message = data.after_message || ''
       deadlineLocal.value = data.deadline ? toLocalInput(data.deadline) : ''
       locked.value = (data.response_count || 0) > 0
@@ -370,7 +490,12 @@ async function load() {
         options: f.options?.length ? f.options : (f.type === 'select' || f.type === 'multiselect' ? [''] : undefined),
         max_files: f.max_files || 1,
         default_value: f.default_value || '',
+        dimension: !!f.dimension,
+        lock_on_scan: f.lock_on_scan !== false,
+        dataset_id: f.dataset_id || 0,
       }))
+      // 存一份原始快照，用于「已有提交」时判断字段是否被改动
+      originalFields.value = JSON.parse(JSON.stringify(fields.value))
     }
   } finally {
     loading.value = false
@@ -417,6 +542,10 @@ async function save() {
     options: f.type === 'select' || f.type === 'multiselect' ? f.options : undefined,
     max_files: f.type === 'file' ? f.max_files : undefined,
     default_value: f.type === 'file' ? undefined : (f.default_value?.trim() || undefined),
+    // 附件不能当维度（后端也会拒），这里一并挡掉避免来回报错
+    dimension: f.type === 'file' ? undefined : (f.dimension || undefined),
+    lock_on_scan: f.type === 'file' || !f.dimension ? undefined : f.lock_on_scan,
+    dataset_id: f.dataset_id || undefined,
   }))
   // 新建字段的 key 由后端生成；判重字段若是新建字段（以 uid: 前缀识别），
   // 用其保存后返回的真实 key 回填。先以 uid 占位，创建成功后再一次性更新。
@@ -439,6 +568,8 @@ async function save() {
         require_review: form.require_review,
         dedup_field: dedupField,
         dedup_strategy: form.dedup_strategy,
+        dedup_scope: form.dedup_scope,
+        dedup_daily: form.dedup_daily,
         after_message: form.after_message,
       })
       if (res.data?.code === 0) {
@@ -456,6 +587,8 @@ async function save() {
               require_review: form.require_review,
               dedup_field: target.key,
               dedup_strategy: form.dedup_strategy,
+        dedup_scope: form.dedup_scope,
+        dedup_daily: form.dedup_daily,
               after_message: form.after_message,
             })
             if (dedupRes.data?.code !== 0) {
@@ -479,7 +612,19 @@ async function save() {
         require_review: form.require_review,
         after_message: form.after_message,
       }
-      if (!locked.value) {
+      // 已有提交时字段定义被锁死，后端会直接拒绝。
+      //
+      // 关键：这里不能静默跳过——早先的写法是锁定时干脆不提交 fields，
+      // 页面照样跳回详情页、看起来「保存成功」，但用户的改动（比如勾选
+      // 扫码维度）全丢了，要重新进编辑页才发现没生效。
+      // 现在改为明确告知：字段有改动就报错并拦住，只允许改标题/说明等。
+      if (locked.value) {
+        if (fieldsChanged()) {
+          saveError.value =
+            '已有提交，字段设置不能再改。如需调整扫码维度等字段设置，请新建一个搜集表单。'
+          return
+        }
+      } else {
         payload.fields = payloadFields
         payload.dedup_field = dedupField
         payload.dedup_strategy = form.dedup_strategy
@@ -497,5 +642,46 @@ async function save() {
   }
 }
 
-onMounted(load)
+// fieldsChanged 判断字段定义相对加载时是否有改动。
+//
+// 只比较真正影响提交含义的部分：标签、类型、必填、选项、维度、锁定、数据集、
+// 默认值、占位提示、附件数。用来在「已有提交」的表单上拦住字段修改，
+// 避免用户以为保存成功、实际被后端丢弃。
+function fieldsChanged(): boolean {
+  const snap = originalFields.value
+  if (snap.length !== fields.value.length) return true
+  const pick = (f: DesignField | CollectField) =>
+    JSON.stringify({
+      label: String((f as DesignField).label ?? '').trim(),
+      type: (f as DesignField).type,
+      required: !!(f as DesignField).required,
+      options: ((f as DesignField).options || []).map((o: string) => o.trim()).filter(Boolean),
+      dimension: !!(f as DesignField).dimension,
+      lock_on_scan: (f as DesignField).lock_on_scan !== false,
+      dataset_id: (f as DesignField).dataset_id || 0,
+      default_value: (f as DesignField).default_value ?? '',
+      placeholder: String((f as DesignField).placeholder ?? '').trim(),
+      max_files: (f as DesignField).max_files || 0,
+    })
+  for (let i = 0; i < snap.length; i++) {
+    if (pick(snap[i]) !== pick(fields.value[i])) return true
+  }
+  return false
+}
+
+onMounted(async () => {
+  await Promise.all([load(), loadDatasets()])
+})
+
+/** 加载数据集列表，供字段的「选项来源」下拉使用。 */
+async function loadDatasets() {
+  try {
+    const res = await listDatasets({ page: 1, page_size: 100 })
+    if (res.data?.code === 0) {
+      datasets.value = res.data.data.items || []
+    }
+  } catch {
+    // 数据集加载失败不影响表单编辑，下拉里只显示「手填选项」
+  }
+}
 </script>

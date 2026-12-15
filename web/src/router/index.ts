@@ -37,12 +37,15 @@ const router = createRouter({
       children: [
         { path: '', name: 'Home', component: () => import('../views/HomeView.vue') },
         { path: 'collect', name: 'CollectList', component: () => import('../views/CollectListView.vue') },
+        { path: 'datasets', name: 'Datasets', component: () => import('../views/DatasetsView.vue') },
         { path: 'records', name: 'Records', component: () => import('../views/RecordsView.vue') },
         { path: 'recycle', name: 'RecycleBin', component: () => import('../views/RecycleBinView.vue') },
         { path: 'auto-export', name: 'AutoExport', component: () => import('../views/AutoExportView.vue') },
         // 编辑器：collect/edit/new（新建）与 collect/edit/:id（编辑）共用一条路由
         { path: 'collect/edit/:id?', name: 'CollectEdit', component: () => import('../views/CollectEditorView.vue') },
         { path: 'collect/:id/responses', name: 'CollectResponses', component: () => import('../views/CollectResponsesView.vue') },
+        { path: 'collect/:id/units', name: 'CollectUnits', component: () => import('../views/CollectUnitsView.vue') },
+        { path: 'collect/:id/labels', name: 'CollectLabels', component: () => import('../views/CollectLabelsView.vue') },
         { path: 'profile', name: 'Profile', component: () => import('../views/ProfileView.vue') },
         { path: 'settings', name: 'Settings', component: () => import('../views/SettingsView.vue') },
         { path: 'users', name: 'AdminUsers', component: () => import('../views/AdminUsersView.vue'), meta: { requiresAdmin: true } },
@@ -62,6 +65,13 @@ const router = createRouter({
       // 公开填写页：免登录，独立于后台布局（手机优先）。
       path: '/f/:token',
       name: 'CollectForm',
+      component: () => import('../views/CollectFormView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      // 扫码短码：二维码只带 8 位短码，服务端反查出表单与维度组合
+      path: '/s/:code',
+      name: 'CollectScanForm',
       component: () => import('../views/CollectFormView.vue'),
       meta: { requiresAuth: false }
     },

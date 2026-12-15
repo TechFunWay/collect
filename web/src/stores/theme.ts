@@ -5,12 +5,17 @@ import {
   ref,
   computed
 } from 'vue'
+import { updateConfig } from '../api/config'
+import { SK } from '../utils/storage-keys'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type ThemeBrand = 'default'  // extend this union when adding brand-* palettes
 
 const STORAGE_MODE = 'collect-theme-mode'
 const STORAGE_BRAND = 'collect-theme-brand'
+// 用户是否在界面上**显式**选过主题。用来区分「本地没动过、该听服务端」与
+// 「本地选过、服务端还是默认值」两种情况，避免 init 把用户的选择覆盖回去（BUG-031）。
+const STORAGE_MODE_MANUAL = 'collect-theme-mode-manual'
 
 function readStoredMode(): ThemeMode {
   const v = localStorage.getItem(STORAGE_MODE)
@@ -62,10 +67,45 @@ export const useThemeStore = defineStore('theme', () => {
     }
   }
 
-  function setMode(m: ThemeMode) {
+  /**
+   * persistMode 把主题写回服务端用户配置，与「偏好设置」页保存 theme_mode 同源。
+   * 未登录（无令牌）时静默跳过——本地已生效，登录后再由 syncManualChoice 补写。
+   */
+  function persistMode(m: ThemeMode) {
+    try {
+      if (!localStorage.getItem(SK.token)) return
+      updateConfig('theme_mode', m).catch(() => {
+        /* 网络或服务端失败不影响本地观感，保留手动标记等下次同步 */
+      })
+    } catch {
+      /* localStorage 不可用时忽略 */
+    }
+  }
+
+  function setMode(m: ThemeMode, fromUser = false) {
     mode.value = m
     localStorage.setItem(STORAGE_MODE, m)
+    if (fromUser) {
+      localStorage.setItem(STORAGE_MODE_MANUAL, '1')
+      persistMode(m)
+    }
     apply()
+  }
+
+  /**
+   * syncManualChoice 在初始化读到服务端值与本地不一致时调用：
+   * 本地是用户显式选过的一律以本地为准并补写服务端；否则接受服务端值。
+   */
+  function syncManualChoice(serverMode: ThemeMode) {
+    if (!localStorage.getItem(STORAGE_MODE_MANUAL)) {
+      setMode(serverMode)
+      return
+    }
+    persistMode(mode.value)
+  }
+
+  function clearManualChoice() {
+    localStorage.removeItem(STORAGE_MODE_MANUAL)
   }
 
   function setBrand(b: ThemeBrand) {
@@ -82,10 +122,10 @@ export const useThemeStore = defineStore('theme', () => {
       : mode.value === 'light'
         ? 'system'
         : 'dark'
-    setMode(next)
+    setMode(next, true)
   }
 
   apply()
 
-  return { mode, brand, isDark, toggle, setMode, setBrand, apply }
+  return { mode, brand, isDark, toggle, setMode, setBrand, apply, syncManualChoice, clearManualChoice }
 })

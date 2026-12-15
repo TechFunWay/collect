@@ -4,12 +4,15 @@ import { getVersion } from '../api/config'
 import { checkUpdate, donateSupport, type UpdateInfo } from '../api/system'
 import { supportPromptState } from '../utils/support'
 
-// 支持状态与关闭状态都按版本记录：只抑制当前版本，升级后重新出现。
+// 已支持意图永久抑制自动提示；关闭与手动打开只抑制当前版本，升级后横幅重新出现。
 const KEY_SUPPORTED_VERSION = 'collect.donate_supported_version'
-const KEY_PROMPT_SEEN = 'collect.donate_prompt_seen'
 const KEY_AUTO_PROMPT_VERSION = 'collect.donate_auto_prompt_version'
 const KEY_BANNER_DISMISSED_VERSION = 'collect.donate_banner_dismissed_version'
 const KEY_UPDATE_DISMISSED = 'collect.update_banner_dismissed'
+const LEGACY_KEY_DISMISSED_VERSION = 'collect.donate_dismissed_version'
+const LEGACY_KEY_DISMISSED_START = 'collect.donate_dismissed_start'
+const LEGACY_KEY_BANNER_SEEN_VERSION = 'collect.donate_banner_seen_version'
+const LEGACY_KEY_BANNER_DISMISSED = 'collect.donate_banner_dismissed'
 
 function lsGet(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
@@ -24,14 +27,26 @@ function lsRemove(key: string) {
 }
 
 function migrateLegacySupport() {
-  if (lsGet(KEY_SUPPORTED_VERSION)) {
-    lsSet(KEY_PROMPT_SEEN, '1')
-  } else {
-    // 旧版含糊的永久抑制键只有伴随 supported_version 才有效。
-    lsRemove(KEY_PROMPT_SEEN)
-    lsRemove('collect.support_seen')
-    lsRemove('collect.prompt_dismissed')
-  }
+  // 旧 dismissed 只代表当前版本已提示，迁移为版本标记，绝不迁移成永久支持。
+  const legacyAutoPromptVersion = lsGet(KEY_AUTO_PROMPT_VERSION) || lsGet(LEGACY_KEY_DISMISSED_VERSION)
+  if (legacyAutoPromptVersion) lsSet(KEY_AUTO_PROMPT_VERSION, legacyAutoPromptVersion)
+
+  const legacyBannerDismissedVersion = lsGet(KEY_BANNER_DISMISSED_VERSION)
+    || lsGet(LEGACY_KEY_BANNER_SEEN_VERSION)
+    || lsGet(LEGACY_KEY_BANNER_DISMISSED)
+  if (legacyBannerDismissedVersion) lsSet(KEY_BANNER_DISMISSED_VERSION, legacyBannerDismissedVersion)
+
+  // 含糊旧键不能永久屏蔽；只清理可证明属于 collect 的前缀键，裸键不动。
+  const legacyKeys = [
+    LEGACY_KEY_DISMISSED_VERSION,
+    LEGACY_KEY_DISMISSED_START,
+    LEGACY_KEY_BANNER_SEEN_VERSION,
+    LEGACY_KEY_BANNER_DISMISSED,
+    'collect.donate_prompt_seen',
+    'collect.donate_support_seen',
+    'collect.donate_prompt_dismissed',
+  ]
+  legacyKeys.forEach(lsRemove)
 }
 
 export const useSupportStore = defineStore('support', () => {
@@ -58,8 +73,8 @@ export const useSupportStore = defineStore('support', () => {
   function markSupported() {
     supportedVersion.value = appVersion.value || 'unknown'
     lsSet(KEY_SUPPORTED_VERSION, supportedVersion.value)
-    lsSet(KEY_PROMPT_SEEN, '1')
     donateSupported.value = !!appVersion.value && supportedVersion.value === appVersion.value
+    hideBannerForVersion()
   }
 
   function currentPromptState() {
@@ -122,13 +137,11 @@ export const useSupportStore = defineStore('support', () => {
   function dismiss() {
     show.value = false
     errorText.value = ''
-    hideBannerForVersion()
     markAutoPromptVersion()
   }
 
   async function confirmSupported(amount?: number): Promise<boolean> {
-    // 点击“已支持”即停止当前版本的自动提示，即使上报失败。
-    markSupported()
+    // 永久标记已由 SupportModal 点击【已支持】时写入；金额上报失败也不撤销。
     sending.value = true
     errorText.value = ''
     let ok = false

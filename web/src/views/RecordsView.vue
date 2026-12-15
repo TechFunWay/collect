@@ -43,7 +43,7 @@
         <button class="btn-secondary !px-3" @click="refresh">刷新</button>
       </div>
       <div
-        class="mt-3 md:mt-0 grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px_minmax(0,1fr)_auto] gap-3 items-end"
+        class="mt-3 md:mt-0 grid-cols-1 md:grid-cols-[minmax(0,1fr)_160px_minmax(0,1fr)] gap-3 items-end"
         :class="filtersExpanded ? 'grid' : 'hidden md:grid'"
       >
         <div>
@@ -80,6 +80,9 @@
     <RecordList
       :records="records"
       :loading="loading"
+      :sort-field="sortField"
+      :sort-order="sortOrder"
+      @sort="onHeaderSort"
       v-model:selected="selected"
       :batch-busy="batchBusy"
       :page="page"
@@ -181,10 +184,13 @@ import {
   type CollectField,
   type RecordItem,
   type RecordStatus,
+  type RecordSortField,
+  type RecordSortOrder,
 } from '../api/collect'
 import { useAuthStore } from '../stores/auth'
 import { useRecordReview } from '../composables/useRecordReview'
 import { formatDateTime } from '../utils/datetime'
+import { useRealtime } from '../utils/realtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -195,6 +201,18 @@ const records = ref<RecordItem[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
+// 排序：列表、导出、打印共用
+const sortField = ref<RecordSortField>('submitted')
+const sortOrder = ref<RecordSortOrder>('desc')
+
+// 表头点击排序
+function onHeaderSort(field: RecordSortField, order: RecordSortOrder) {
+  sortField.value = field
+  sortOrder.value = order
+  page.value = 1
+  selected.value.clear()
+  loadRecords()
+}
 const loading = ref(true)
 const exporting = ref(false)
 const excelExporting = ref(false)
@@ -211,7 +229,6 @@ const removing = ref<RecordItem | null>(null)
 const batchDeleteVisible = ref(false)
 const batchDeleteIds = ref<number[]>([])
 let searchTimer: number | undefined
-let esAbort: AbortController | null = null
 
 const {
   selected,
@@ -234,6 +251,9 @@ function currentQuery(includePage = true) {
     ...(collectionId.value ? { collection_id: collectionId.value } : {}),
     ...(status.value ? { status: status.value } : {}),
     ...(searchQuery.value.trim() ? { q: searchQuery.value.trim() } : {}),
+    // 排序透传给列表、导出、打印三处，保证顺序一致
+    sort: sortField.value,
+    order: sortOrder.value,
     ...(includePage ? { page: page.value, pageSize } : {}),
   }
 }
@@ -346,6 +366,9 @@ function printRecords() {
   if (collectionId.value) params.set('collection_id', collectionId.value)
   if (status.value) params.set('status', status.value)
   if (searchQuery.value.trim()) params.set('q', searchQuery.value.trim())
+  // 打印按当前排序
+  params.set('sort', sortField.value)
+  params.set('order', sortOrder.value)
   const base = import.meta.env.BASE_URL || '/'
   const url = new URL(`${base}print/records`, window.location.origin)
   url.search = params.toString()
@@ -412,35 +435,11 @@ async function confirmBatchDelete() {
   }
 }
 
-function connectRealtime() {
-  if (!authStore.token) return
-  esAbort = new AbortController()
-  fetch('/api/realtime', {
-    headers: { Authorization: `Bearer ${authStore.token}` },
-    signal: esAbort.signal,
-  }).then(async (res) => {
-    if (!res.ok || !res.body) return
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buf = ''
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buf += decoder.decode(value, { stream: true })
-      let idx: number
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const frame = buf.slice(0, idx)
-        buf = buf.slice(idx + 2)
-        const dataLine = frame.split('\n').find((l) => l.startsWith('data: '))
-        if (!dataLine) continue
-        try {
-          const event = JSON.parse(dataLine.slice(6))
-          if (event.type === 'collect' && (!collectionId.value || Number(event.data?.collection_id) === Number(collectionId.value))) loadRecords()
-        } catch { /* 忽略无法解析的帧 */ }
-      }
-    }
-  }).catch(() => {})
-}
+const realtime = useRealtime((event) => {
+  if (event.type === 'collect' && (!collectionId.value || Number(event.data?.collection_id) === Number(collectionId.value))) {
+    loadRecords()
+  }
+}, () => authStore.token)
 
 watch(() => route.query.collection_id, (value) => {
   const next = String(value || '')
@@ -467,12 +466,10 @@ onMounted(async () => {
   status.value = String(route.query.status || '') as RecordStatus | ''
   await loadCollections()
   await loadRecords()
-  connectRealtime()
+  realtime.start()
 })
 
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
-  esAbort?.abort()
-  esAbort = null
 })
 </script>

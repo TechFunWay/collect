@@ -34,6 +34,8 @@ type Config struct {
 	FnOSApp       bool
 	GatewaySocket string
 	GatewayPrefix string
+	// GatewayWebDir 是网关前缀版前端；WebDir 始终服务直连 TCP 端口。
+	GatewayWebDir string
 	// DeviceType 标识部署形态（fnos|docker|空），仅用于匿名统计上报的
 	// 平台分布；不参与任何业务逻辑。
 	DeviceType string
@@ -60,10 +62,20 @@ func Parse() Config {
 	flag.BoolVar(&C.FnOSApp, "fnos-app", false, "以飞牛 fnOS 统一网关应用模式运行")
 	flag.StringVar(&C.GatewaySocket, "gateway-socket", "", "飞牛统一网关 Unix Socket 路径（仅 -fnos-app）")
 	flag.StringVar(&C.GatewayPrefix, "gateway-prefix", "/app/techfunway-collect", "飞牛统一网关路径前缀（仅 -fnos-app）")
+	flag.StringVar(&C.GatewayWebDir, "gateway-web-dir", "", "飞牛网关前缀版前端目录（默认与 web-dir 相同）")
 	flag.StringVar(&C.DeviceType, "device-type", "", "部署形态标识（fnos/docker，仅用于匿名统计的平台分布，环境变量 DEVICE_TYPE）")
 	flag.BoolVar(&C.DisableStats, "disable-stats", false, "禁用匿名使用统计上报（也可设置环境变量 DISABLE_STATS=1）")
 	flag.Usage = PrintHelp
 	flag.Parse()
+
+	// 记录调用方是否显式指定了 -web-dir / WEB_DIR：只有没指定时才自动探测，
+	// 显式指定的一律照用（错也要错得明确，不能悄悄换成别的目录）。
+	webDirExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "web-dir" {
+			webDirExplicit = true
+		}
+	})
 
 	// `collect help` (positional) or `-help`/`-h` both request help. Help and
 	// version are print-and-exit modes, so return early without creating the
@@ -112,6 +124,27 @@ func Parse() Config {
 		C.DisableStats = true
 	}
 
+	if v := os.Getenv("WEB_DIR"); v != "" {
+		C.WebDir = v
+		webDirExplicit = true
+	}
+
+	// 前端静态目录：默认 "./" 只在「可执行文件旁边就是 index.html」时成立，
+	// 而各平台发行压缩包把前端放在 www/ 子目录里（飞牛包是 ui/，Docker 是
+	// static/dist/）。原来写死 "./" 的结果是：直接启动一切正常，浏览器打开
+	// 却只有 "404 page not found"——用户根本看不出是前端目录没找对
+	// （2026-12-02 Windows 用户实测反馈）。
+	//
+	// 这里在「调用方没显式指定 -web-dir」时按约定顺序探测：当前目录 → ./www
+	// → ./ui → ./static/dist，命中第一个含 index.html 的。显式传了 -web-dir
+	// 就不猜（传错是调用方的责任，由启动告警明确指出）。
+	if !webDirExplicit {
+		C.WebDir = resolveWebDir(C.WebDir)
+	}
+	if C.GatewayWebDir == "" {
+		C.GatewayWebDir = C.WebDir
+	}
+
 	if C.UploadDir == "" {
 		C.UploadDir = filepath.Join(C.DataDir, "uploads")
 	}
@@ -129,6 +162,42 @@ func Parse() Config {
 	os.MkdirAll(C.UploadDir, 0755)
 
 	return C
+}
+
+// webDirCandidates 是「调用方没显式指定 -web-dir」时按顺序探测的前端目录。
+//
+// 与各发行形态一一对应：
+//
+//	./           源码构建 / make dev（前端就放在可执行文件旁边）
+//	./www        各平台二进制压缩包（Windows zip / macOS、Linux tar.gz）
+//	./ui         飞牛 fpk（main 脚本已显式传 -web-dir，这里只是兜底）
+//	./static/dist Docker 镜像（ENTRYPOINT 已显式传，这里同样只是兜底）
+var webDirCandidates = []string{"./", "./www", "./ui", "./static/dist"}
+
+// resolveWebDir 在候选目录里找第一个含 index.html 的；都找不到时原样返回
+// 调用方给的值（server 启动时会给出明确告警，而不是静默 404）。
+func resolveWebDir(preferred string) string {
+	for _, dir := range webDirCandidates {
+		if _, err := os.Stat(filepath.Join(dir, "index.html")); err == nil {
+			return dir
+		}
+	}
+	return preferred
+}
+
+// WebDirReady 判断某个前端目录是否真的可用（含 index.html 与 assets/）。
+// server 启动时用它决定是否打「前端目录不可用」的告警。
+func WebDirReady(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "assets")); err != nil {
+		return false
+	}
+	return true
 }
 
 // PrintHelp prints a user-facing guide to the startup parameters. It is wired
@@ -164,8 +233,10 @@ func PrintHelp() {
         以飞牛 fnOS 统一网关应用模式运行（默认 false）
   -gateway-socket string
         飞牛统一网关 Unix Socket 路径（仅 -fnos-app）
-  -gateway-prefix string
-        飞牛统一网关路径前缀（默认 "/app/techfunway-collect"，仅 -fnos-app）
+   -gateway-prefix string
+         飞牛统一网关路径前缀（默认 "/app/techfunway-collect"，仅 -fnos-app）
+   -gateway-web-dir string
+         飞牛网关前缀版前端目录（默认与 web-dir 相同）
   -device-type string
         部署形态标识（fnos/docker，仅用于匿名统计的平台分布，环境变量 DEVICE_TYPE）
   -disable-stats

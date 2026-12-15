@@ -45,7 +45,9 @@
     }
     const popupMode = params.get('fnos_popup') === '1' && !!window.opener;
     function directURL(hash) {
-      return 'http://' + window.location.hostname + ':' + servicePort + base + hash;
+      // 直连端口的前端 base 是 `/`（网关前缀版只给网关 socket 用）；
+      // 带前缀回跳会被直连路由的 /app/* 404 拦掉。
+      return 'http://' + window.location.hostname + ':' + servicePort + '/' + hash;
     }
     if (!portValid) {
       if (popupMode) {

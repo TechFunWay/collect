@@ -170,7 +170,9 @@ export const useAuthStore = defineStore('auth', () => {
         if (themeItem && ['system', 'light', 'dark'].includes(themeItem.value)) {
           const themeStore = useThemeStore()
           if (themeStore.mode !== themeItem.value) {
-            themeStore.setMode(themeItem.value)
+            // 本地是用户在界面上显式选过的（可能选的时候还没登录），以本地为准并补写服务端；
+            // 否则接受服务端值。以前这里无条件 setMode(服务端值)，会把顶栏按钮刚选的深色覆盖回去。
+            themeStore.syncManualChoice(themeItem.value)
           }
         }
       }

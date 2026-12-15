@@ -53,7 +53,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { exportRecordsData, listCollections, RECORD_STATUS_LABELS, type Collection, type CollectField, type RecordStatus } from '../api/collect'
+import {
+  exportRecordsData, listCollections, RECORD_STATUS_LABELS,
+  type Collection, type CollectField, type RecordStatus,
+  type RecordSortField, type RecordSortOrder,
+} from '../api/collect'
 import { printCellValue } from '../utils/print'
 import { formatDateTime } from '../utils/datetime'
 
@@ -85,6 +89,9 @@ const exportedAt = ref('')
 const collectionId = computed(() => String(route.query.collection_id || ''))
 const status = computed(() => String(route.query.status || '') as RecordStatus | '')
 const q = computed(() => String(route.query.q || ''))
+// 打印跟随列表的排序，保证「看到的顺序」与「打出来的顺序」一致
+const sort = computed(() => String(route.query.sort || 'submitted') as RecordSortField)
+const order = computed(() => String(route.query.order || 'desc') as RecordSortOrder)
 
 const columns = computed<PrintColumn[]>(() => {
   const map = new Map<string, PrintColumn>()
@@ -142,6 +149,8 @@ async function load() {
         ...(collectionId.value ? { collection_id: collectionId.value } : {}),
         ...(status.value ? { status: status.value } : {}),
         ...(q.value ? { q: q.value } : {}),
+        sort: sort.value,
+        order: order.value,
       }),
       listCollections(),
     ])

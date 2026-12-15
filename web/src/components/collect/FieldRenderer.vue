@@ -3,8 +3,16 @@
     <label class="block text-sm font-medium text-foreground">
       {{ field.label }}
       <span v-if="field.required" class="text-red-500">*</span>
+      <!-- 扫码带出的维度字段：锁定的标「扫码锁定」，未锁定的标「扫码带出」 -->
+      <span v-if="locked" class="ml-1.5 text-xs font-normal text-brand-600 dark:text-brand-400">扫码锁定</span>
+      <span
+        v-else-if="field.dimension"
+        class="ml-1.5 text-xs font-normal text-muted-foreground"
+        title="这个值由二维码带出，可以修改"
+      >扫码带出</span>
     </label>
 
+    <div :class="locked ? 'pointer-events-none select-none opacity-70' : ''">
     <!-- 单行文本 -->
     <input
       v-if="field.type === 'text'"
@@ -88,7 +96,7 @@
       @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)"
     >
       <option value="">请选择{{ field.label }}</option>
-      <option v-for="opt in field.options" :key="opt" :value="opt">{{ opt }}</option>
+      <option v-for="opt in selectOptions" :key="opt" :value="opt">{{ opt }}</option>
     </select>
 
     <!-- 多选 -->
@@ -139,6 +147,7 @@
       </ul>
       <p v-if="uploadError" class="text-xs text-red-500">{{ uploadError }}</p>
     </div>
+    </div>
   </div>
 </template>
 
@@ -155,6 +164,8 @@ const props = defineProps<{
   modelValue: unknown
   token: string
   editCode: string
+  /** 扫码进入时维度字段被锁定：显示值但不可编辑，并给一行说明 */
+  locked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -172,6 +183,20 @@ const refs = computed<FileRef[] | null>(() => {
 })
 
 const maxFiles = computed(() => Math.min(Math.max(props.field.max_files || 1, 1), 3))
+
+// selectOptions 单选下拉的选项。
+//
+// 扫码维度值可能不在字段选项里（历史数据、或选项后来被改过），此时若只渲染
+// field.options，下拉会显示空白、看起来像「没选中也不能选」。这里把当前值补进
+// 选项列表，保证扫哪个码就显示哪个值。
+const selectOptions = computed<string[]>(() => {
+  const opts = [...(props.field.options || [])]
+  const cur = typeof props.modelValue === 'string' ? props.modelValue.trim() : ''
+  if (cur && !opts.includes(cur)) {
+    return [cur, ...opts]
+  }
+  return opts
+})
 
 function openDatePicker(key: string) {
   const input = dateInputs.value[key]

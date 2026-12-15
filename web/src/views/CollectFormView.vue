@@ -22,6 +22,12 @@
       </div>
 
       <template v-else-if="form">
+        <!-- 扫码进入：明确告诉队员现在填的是哪个组合，避免贴错标签填错产品 -->
+        <div v-if="isScanMode && unitLabel && !submitted" class="rounded-xl bg-brand-50 dark:bg-brand-500/10 border border-brand-100 dark:border-brand-500/20 px-4 py-3 mb-4">
+          <p class="text-xs text-muted-foreground">你正在填写</p>
+          <p class="text-base font-bold text-brand-700 dark:text-brand-300 mt-0.5">{{ unitLabel }}</p>
+        </div>
+
         <!-- 已提交成功页 -->
         <div v-if="submitted" class="surface rounded-2xl p-8 text-center animate-fade-in">
           <div class="w-14 h-14 mx-auto rounded-full bg-brand-gradient flex items-center justify-center shadow-glow">
@@ -89,6 +95,7 @@
                   :field="f"
                   :token="token"
                   :edit-code="code"
+                  :locked="isLockedByScan(f.key)"
                   v-model="localValues[f.key]"
                 />
               </fieldset>
@@ -118,6 +125,9 @@ import {
   getPublicForm,
   getMyResponse,
   submitPublicForm,
+  getScanForm,
+  submitScanForm,
+  updateScanMine,
   updateMyResponse,
   type FileRef,
   type PublicForm,
@@ -126,6 +136,11 @@ import {
 
 const route = useRoute()
 const token = computed(() => String(route.params.token || ''))
+// 短码扫码入口：/s/<code>。短码模式下表单与预填值都由服务端按短码反查给出。
+const scanCode = computed(() => String(route.params.code || ''))
+const isScanMode = computed(() => !!scanCode.value)
+// 扫码时需锁定的字段（维度字段，默认锁定）
+const lockedFields = ref<string[]>([])
 const code = computed(() => String(route.query.code || ''))
 
 const loading = ref(true)
@@ -178,15 +193,23 @@ async function loadForm() {
   recordStatus.value = ''
   reviewNote.value = ''
   try {
-    const res = await getPublicForm(token.value)
+    const res = isScanMode.value
+      ? await getScanForm(scanCode.value)
+      : await getPublicForm(token.value)
     if (res.data?.code === 0) {
-      form.value = res.data.data
+      const data = res.data.data
+      form.value = data
+      // 短码模式带回维度组合与锁定字段
+      unitLabel.value = data.unit_label || ''
+      lockedFields.value = data.locked_fields || []
+      if (isScanMode.value) tokenForSubmit.value = data.token || ''
       if (code.value) {
         editMode.value = true
         await loadMine()
       } else {
-        // 新填写：把设计时设的默认值预填进来（编辑模式用已提交的值覆盖）。
+        // 新填写：先铺设计时的默认值，再用扫码维度值覆盖（维度优先级最高）。
         applyDefaults()
+        applyScanPrefill(data.prefill)
       }
     } else {
       notFound.value = true
@@ -198,6 +221,33 @@ async function loadForm() {
   } finally {
     loading.value = false
   }
+}
+
+// 扫码模式下的展示信息：维度组合名，以及真实 token（提交时仍走 token 接口）
+const unitLabel = ref('')
+const tokenForSubmit = ref('')
+
+// applyScanPrefill 把扫码维度值铺到表单初值上，覆盖默认值。
+function applyScanPrefill(prefill?: Record<string, unknown>) {
+  if (!prefill) return
+  for (const [key, raw] of Object.entries(prefill)) {
+    if (raw === null || raw === undefined) continue
+    const f = (form.value?.fields || []).find((x) => x.key === key)
+    if (!f) continue
+    if (f.type === 'multiselect') {
+      localValues[key] = Array.isArray(raw) ? raw : String(raw).split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+    } else if (f.type === 'number') {
+      const n = Number(raw)
+      localValues[key] = Number.isNaN(n) ? raw : n
+    } else {
+      localValues[key] = raw
+    }
+  }
+}
+
+/** 该字段是否因扫码而锁定（只读） */
+function isLockedByScan(key: string) {
+  return isScanMode.value && lockedFields.value.includes(key)
 }
 
 // applyDefaults 把字段定义里的 default_value 铺到表单初值上。
@@ -311,8 +361,12 @@ async function submit() {
       values[f.key] = localValues[f.key]
     }
     const res = editMode.value
-      ? await updateMyResponse(token.value, code.value, values)
-      : await submitPublicForm(token.value, values)
+      ? (isScanMode.value
+          ? await updateScanMine(scanCode.value, code.value, values)
+          : await updateMyResponse(token.value, code.value, values))
+      : (isScanMode.value
+          ? await submitScanForm(scanCode.value, values)
+          : await submitPublicForm(token.value, values))
     if (res.data?.code === 0) {
       if (editMode.value) {
         editCode.value = code.value

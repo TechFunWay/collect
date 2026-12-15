@@ -56,6 +56,43 @@
             @change="handleUploadFile"
           >
         </div>
+
+        <!-- 备份目录：默认从下拉里选（地址不好手打），需要时才切自定义 -->
+        <div class="mt-4 pt-4 border-t border-border space-y-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-medium text-foreground shrink-0">备份目录</span>
+            <select
+              v-model="dirChoice"
+              class="input-field flex-1 min-w-48 !py-1.5 text-sm cursor-pointer"
+              aria-label="备份目录"
+              @change="onDirChoiceChange"
+            >
+              <option v-for="c in dirOptions" :key="c.value" :value="c.value">{{ c.label }}</option>
+              <option value="__custom__">自定义目录…</option>
+            </select>
+            <button class="btn-brand !px-3 !py-1.5" :disabled="savingDir || !dirChanged" @click="saveDir">
+              {{ savingDir ? '保存中…' : '保存' }}
+            </button>
+          </div>
+
+          <!-- 选「自定义」时才出现输入框 -->
+          <div v-if="dirChoice === '__custom__'" class="flex flex-wrap items-center gap-2 pl-0 sm:pl-16">
+            <input
+              v-model="dirInput"
+              class="input-field flex-1 min-w-48 !py-1.5 font-mono text-xs"
+              placeholder="填绝对路径，如 /vol1/techfunway-collect"
+              @keyup.enter="saveDir"
+            />
+          </div>
+
+          <p class="text-xs text-muted-foreground">
+            保存时会实际创建目录并试写，没权限会当场报错；
+            切换后旧目录里的备份不会自动搬走。
+          </p>
+          <p v-if="dirNotice" class="text-xs" :class="dirNoticeOk ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'">
+            {{ dirNotice }}
+          </p>
+        </div>
       </div>
     </div>
 
@@ -152,7 +189,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import Toast from '../components/Toast.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -165,11 +202,23 @@ import {
   downloadBackup,
   restoreBackup,
   uploadBackup,
+  updateBackupDir,
   type BackupItem,
+  type BackupDirCandidate,
 } from '../api/system'
 
 const items = ref<BackupItem[]>([])
 const backupDir = ref('')
+// 备份目录设置
+// dirChoice 是下拉里选中的值：候选目录的 path，或 __custom__ 表示自定义。
+const dirChoice = ref('')
+const dirInput = ref('')
+const defaultDir = ref('')
+const isCustomDir = ref(false)
+const dirCandidates = ref<BackupDirCandidate[]>([])
+const savingDir = ref(false)
+const dirNotice = ref('')
+const dirNoticeOk = ref(false)
 const autoEnabled = ref(false)
 const keepCount = ref(7)
 const creating = ref(false)
@@ -215,10 +264,100 @@ async function load() {
     if (res.data?.code === 0 && res.data.data) {
       items.value = res.data.data.items || []
       backupDir.value = res.data.data.dir || ''
+      defaultDir.value = res.data.data.default_dir || ''
+      isCustomDir.value = !!res.data.data.is_custom
+      dirCandidates.value = res.data.data.candidates || []
+      syncDirChoice()
       autoEnabled.value = !!res.data.data.auto_enabled
       keepCount.value = res.data.data.keep_count || 7
     }
   } catch {}
+}
+
+/** 简单的路径归一：去掉末尾多余的斜杠，用于比较两个目录是否相同 */
+function filepathClean(p: string): string {
+  if (!p) return ''
+  let s = p.replace(/\/+/g, '/')
+  if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1)
+  return s
+}
+
+// dirOptions 下拉选项：候选目录 + 当前目录（不在候选里时补一条）+ 默认目录。
+// 地址手打太麻烦，所以默认全部走下拉；只有选「自定义」才需要输入。
+const dirOptions = computed<{ value: string; label: string }[]>(() => {
+  const out: { value: string; label: string }[] = []
+  const seen = new Set<string>()
+  const push = (path: string, label: string) => {
+    if (!path || seen.has(path)) return
+    seen.add(path)
+    out.push({ value: path, label })
+  }
+  for (const c of dirCandidates.value) {
+    // 默认目录单独标注，方便一眼找到「恢复默认」那一项
+    const isDefault = defaultDir.value && c.path === filepathClean(defaultDir.value)
+    push(c.path, isDefault ? `默认目录 — ${c.path}` : `${c.label} — ${c.path}`)
+  }
+  // 当前目录若不在候选里（用户自定义过），补一条并标注，否则会看不到自己在用哪个
+  if (backupDir.value) push(backupDir.value, `当前使用 — ${backupDir.value}`)
+  // 默认目录没被候选覆盖时（理论上不会），再补一条兜底
+  if (defaultDir.value) push(defaultDir.value, `默认目录 — ${defaultDir.value}`)
+  return out
+})
+
+// dirChanged 下拉选择是否与已保存目录不同（决定「保存」按钮是否可点）
+const dirChanged = computed(() => {
+  const target = dirChoice.value === '__custom__' ? dirInput.value.trim() : dirChoice.value
+  return target !== '' && target !== backupDir.value
+})
+
+// 切换下拉时：选自定义就清空输入框待填，选候选就直接把值放进 dirInput
+function onDirChoiceChange() {
+  dirNotice.value = ''
+  if (dirChoice.value !== '__custom__') {
+    dirInput.value = dirChoice.value
+  }
+}
+
+// 同步下拉选中值到当前已保存目录
+function syncDirChoice() {
+  const cur = backupDir.value
+  if (!cur) {
+    dirChoice.value = dirOptions.value[0]?.value || ''
+    return
+  }
+  const hit = dirOptions.value.find((o) => o.value === cur)
+  dirChoice.value = hit ? cur : '__custom__'
+  dirInput.value = cur
+}
+
+async function saveDir() {
+  savingDir.value = true
+  dirNotice.value = ''
+  // 以下拉选中值为准：选候选就用候选路径，选「自定义」才读输入框。
+  // 之前只读 dirInput，从下拉切换候选时容易保存到上一次的值。
+  const target = dirChoice.value === '__custom__' ? dirInput.value.trim() : dirChoice.value
+  try {
+    const res = await updateBackupDir(target)
+    if (res.data?.code === 0) {
+      const d = res.data.data
+      const moved = d.old_backup_count || 0
+      dirNoticeOk.value = true
+      dirNotice.value = d.is_custom
+        ? `已切换到 ${d.dir}` + (moved > 0 ? `。旧目录 ${d.old_dir} 里还有 ${moved} 份备份，请手动迁移到新目录。` : '')
+        : `已恢复默认目录 ${d.dir}`
+      await load()
+      syncDirChoice()
+    } else {
+      dirNoticeOk.value = false
+      dirNotice.value = res.data?.message || '保存失败'
+    }
+  } catch (e: unknown) {
+    dirNoticeOk.value = false
+    dirNotice.value =
+      (e as { response?: { data?: { message?: string } } })?.response?.data?.message || '保存失败，请检查目录是否存在且可写'
+  } finally {
+    savingDir.value = false
+  }
 }
 
 async function loadInterval() {

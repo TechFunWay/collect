@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"smallgo/server/logger"
 )
 
 // Event is the JSON payload delivered on the SSE stream. Data is
@@ -120,6 +122,17 @@ func (b *Broker) Handler() gin.HandlerFunc {
 		c.Header("Connection", "keep-alive")
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
+
+		// SSE 是长连接：服务端全局 WriteTimeout（30 秒）会在下一次心跳写入时把连接掐断，
+		// 表现是实时徽标每约 40 秒回落一次、断流那 1 秒里的提交事件会丢（2026-12-13 两台
+		// 实机验收实测：40.008 秒断开、41 秒重连）。这里只对这条连接取消写截止时间，
+		// 其它请求的超时策略不变——不能靠缩短心跳解决，根因是写截止时间不是心跳间隔。
+		if rc := http.NewResponseController(c.Writer); rc != nil {
+			if err := rc.SetWriteDeadline(time.Time{}); err != nil {
+				// 少数包装类型不支持，退化处理：记录一条日志，别让推送整条挂掉
+				logger.Warn("realtime: 无法取消写截止时间，长连接可能被周期性断开：%v", err)
+			}
+		}
 
 		events, unsubscribe := b.Subscribe(c.GetUint("userID"))
 		defer unsubscribe()

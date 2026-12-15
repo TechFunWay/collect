@@ -81,6 +81,18 @@ func handlePublicSubmit(db *gorm.DB) gin.HandlerFunc {
 			response.ErrorBadRequest(c, "请求格式不正确")
 			return
 		}
+		doPublicSubmit(c, db, coll, fields, req, nil)
+	}
+}
+
+// doPublicSubmit 提交主体。unit 非空表示这是扫码提交（会记下 unit_id，并按
+// 「维度组合 + 判重字段」判重）。普通链接提交传 nil。
+func doPublicSubmit(c *gin.Context, db *gorm.DB, coll *Collection, fields []Field, req submitRequest, unit *Unit) {
+	{
+		if reason := closedReason(coll); reason != "" {
+			response.ErrorForbidden(c, reason)
+			return
+		}
 		values, verr := normalizeValues(fields, req.Values)
 		if verr != nil {
 			response.ErrorBadRequest(c, verr.Error())
@@ -88,6 +100,15 @@ func handlePublicSubmit(db *gorm.DB) gin.HandlerFunc {
 		}
 		valuesJSON, _ := json.Marshal(values)
 		dv := dedupValue(coll, fields, values)
+		// 按维度组合判重：判重值带上维度组合的标签，这样每个产品各自独立判重，
+		// 而不是全表共用一个判重值（否则第二个产品提交就会被当成重复）。
+		if unit != nil && dv != "" && coll.DedupScope == DedupScopeUnit {
+			dv = "unit:" + unit.Code + "|" + dv
+		}
+		// 按天判重：判重值再带上日期，同一天只能交一条，第二天可以再交。
+		if dv != "" && coll.DedupDaily {
+			dv = "day:" + time.Now().Format("2006-01-02") + "|" + dv
+		}
 
 		strategy := coll.DedupStrategy
 		if dv == "" {
@@ -158,6 +179,9 @@ func handlePublicSubmit(db *gorm.DB) gin.HandlerFunc {
 			SubmitterIP:  ipOf(c),
 			SubmittedAt:  time.Now(),
 		}
+		if unit != nil {
+			resp.UnitID = unit.ID
+		}
 		resp.Values = string(valuesJSON)
 		if err := db.Create(&resp).Error; err != nil {
 			response.ErrorInternal(c, "提交失败")
@@ -205,17 +229,6 @@ func handlePublicUpdateMine(db *gorm.DB) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		if !coll.AllowEdit {
-			response.ErrorForbidden(c, "该搜集未开放修改")
-			return
-		}
-		// 免审核的搜集：提交即为有效，但填写者可以一直改，直到组织者关掉「允许修改」。
-		// 需要审核的搜集：有效 = 已人工确认，冻结；待审/驳回仍可改。
-		if coll.RequireReview && normalizeRecordStatus(resp.Status) == RecordStatusValid {
-			response.ErrorForbidden(c, "该提交已审核通过，不能再修改")
-			return
-		}
-
 		fields, perr := ParseFields(coll.Fields)
 		if perr != nil {
 			response.ErrorInternal(c, "字段定义损坏")
@@ -224,6 +237,34 @@ func handlePublicUpdateMine(db *gorm.DB) gin.HandlerFunc {
 		var req submitRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			response.ErrorBadRequest(c, "请求格式不正确")
+			return
+		}
+		doPublicUpdateMine(c, db, coll, fields, req, resp)
+	}
+}
+
+// doPublicUpdateMine 修改提交主体，供普通链接与扫码两条路径共用。
+func doPublicUpdateMine(c *gin.Context, db *gorm.DB, coll *Collection, fields []Field, req submitRequest, existing ...*Response) {
+	{
+		var resp *Response
+		if len(existing) > 0 {
+			resp = existing[0]
+		}
+		if resp == nil {
+			var ok bool
+			coll, resp, ok = publicResponseForEdit(db, c)
+			if !ok {
+				return
+			}
+		}
+		if !coll.AllowEdit {
+			response.ErrorForbidden(c, "该搜集未开放修改")
+			return
+		}
+		// 免审核的搜集：提交即为有效，但填写者可以一直改，直到组织者关掉「允许修改」。
+		// 需要审核的搜集：有效 = 已人工确认，冻结；待审/驳回仍可改。
+		if coll.RequireReview && normalizeRecordStatus(resp.Status) == RecordStatusValid {
+			response.ErrorForbidden(c, "该提交已审核通过，不能再修改")
 			return
 		}
 		values, verr := normalizeValues(fields, req.Values)

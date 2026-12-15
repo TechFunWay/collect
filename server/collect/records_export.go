@@ -61,7 +61,11 @@ func handleExportRecords(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		rows, err := findRecordRows(db, currentUserID(c), filters, "responses.submitted_at ASC, responses.id ASC", 0, 0)
+		// 按当前排序导出，与列表看到的顺序一致。
+		// 这里必须走统一解析：早先写死升序，导致降序列表导出来是升序。
+		sortSpec := parseRecordSort(c)
+		orderBy := sortSpec.OrderByWithPrefix("responses.")
+		rows, err := findRecordRows(db, currentUserID(c), filters, orderBy, 0, 0)
 		if err != nil {
 			response.ErrorInternal(c, "查询失败")
 			return

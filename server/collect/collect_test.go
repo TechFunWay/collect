@@ -34,7 +34,7 @@ func newTestAPI(t *testing.T) (*gin.Engine, *gorm.DB) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&Collection{}, &Response{}, &Attachment{}, &ExportTask{}, &database.AuditLog{}, &database.SystemConfig{}, &database.User{}); err != nil {
+	if err := db.AutoMigrate(&Collection{}, &Response{}, &Attachment{}, &Unit{}, &Dataset{}, &DatasetItem{}, &ExportTask{}, &database.AuditLog{}, &database.SystemConfig{}, &database.User{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	config.C.UploadDir = t.TempDir()
@@ -94,6 +94,18 @@ func doJSON(t *testing.T, r *gin.Engine, method, path string, user int, body int
 	var parsed map[string]interface{}
 	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
 	return w, parsed
+}
+
+// doRaw 发请求并返回原始字节，用于导出这类非 JSON 响应的校验。
+func doRaw(t *testing.T, r *gin.Engine, path string, user int) (*httptest.ResponseRecorder, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	if user > 0 {
+		req.Header.Set("X-Test-User", fmt.Sprintf("%d", user))
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w, w.Body.Bytes()
 }
 
 func dataMap(t *testing.T, parsed map[string]interface{}) map[string]interface{} {

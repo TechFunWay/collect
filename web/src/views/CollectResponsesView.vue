@@ -2,7 +2,9 @@
   <div class="page-container animate-fade-in">
     <PageHeader :title="coll?.title || '汇总'" :description="coll?.description || ''">
       <template #actions>
-        <button class="btn-secondary" @click="router.push(`/admin/collect/${collId}/edit`)">编辑</button>
+        <!-- 只有标记了扫码维度字段的表单才显示维度入口，避免普通表单看到无用按钮 -->
+        <button v-if="hasDimension" class="btn-secondary" @click="router.push(`/admin/collect/${collId}/units`)">维度组合</button>
+        <button class="btn-secondary" @click="router.push(`/admin/collect/edit/${collId}`)">编辑</button>
         <button class="btn-secondary" @click="toggleStatus">{{ coll?.status === 'open' ? '关闭搜集' : '重新开放' }}</button>
         <button class="btn-brand" @click="shareVisible = true">分享</button>
       </template>
@@ -33,7 +35,7 @@
 
       <!-- 操作栏 -->
       <div class="flex flex-wrap items-center gap-2 mt-3 sm:mt-5">
-        <select v-model="statusFilter" class="input-field !w-auto !py-2 text-sm" @change="page = 1; selected.clear(); loadResponses()">
+        <select v-model="statusFilter" class="input-field !w-auto" @change="page = 1; selected.clear(); loadResponses()">
           <option value="">全部状态</option>
           <option v-for="(label, value) in RECORD_STATUS_LABELS" :key="value" :value="value">{{ label }}</option>
         </select>
@@ -67,11 +69,13 @@
         </button>
       </div>
 
-      <!-- 导出按当前筛选条件出数据，放在筛选与搜索之后。 -->
-      <div class="mt-3 flex flex-wrap items-center gap-1.5">
+      <!-- 导出与打印按当前筛选条件出数据，与「搜集记录」页保持同一套按钮 -->
+      <div class="mt-3 pt-3 border-t border-border flex flex-wrap items-center gap-1.5">
         <span class="text-xs text-muted-foreground mr-1">按当前筛选条件：</span>
-        <a class="btn-secondary !min-h-8 !px-2.5 text-xs" :href="exportUrl(coll.id, 'csv', statusFilter, searchQuery)">导出 CSV</a>
-        <a class="btn-secondary !min-h-8 !px-2.5 text-xs" :href="exportUrl(coll.id, 'json', statusFilter, searchQuery)">导出 JSON</a>
+        <button class="btn-secondary !min-h-8 !px-2.5 text-xs" :disabled="exporting" @click="exportRecords('csv')">导出 CSV</button>
+        <button class="btn-secondary !min-h-8 !px-2.5 text-xs" :disabled="exporting" @click="exportRecords('json')">导出 JSON</button>
+        <button class="btn-secondary !min-h-8 !px-2.5 text-xs" :disabled="excelExporting" @click="exportExcel">导出 Excel</button>
+        <button class="btn-secondary !min-h-8 !px-2.5 text-xs" @click="printRecords">打印</button>
       </div>
 
       <!-- 统计面板 -->
@@ -134,6 +138,9 @@
       <RecordList
         :records="responses"
         :loading="listLoading"
+        :sort-field="sortField"
+        :sort-order="sortOrder"
+        @sort="onHeaderSort"
         v-model:selected="selected"
         :batch-busy="batchBusy"
         :page="page"
@@ -304,7 +311,10 @@ import {
   batchDeleteResponses,
   updateCollection,
   resetToken,
-  exportUrl,
+  downloadRecordsExport,
+  downloadRecordsExcel,
+  type RecordSortField,
+  type RecordSortOrder,
   zipUrl,
   qrcodeUrl,
   attachmentDownloadUrl,
@@ -323,6 +333,7 @@ import {
 import { useAuthStore } from '../stores/auth'
 import { useRecordReview } from '../composables/useRecordReview'
 import { formatDateTime } from '../utils/datetime'
+import { useRealtime } from '../utils/realtime'
 import { copyText } from '../utils/clipboard'
 
 const route = useRoute()
@@ -335,9 +346,21 @@ const responses = ref<RecordItem[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
+// 排序：列表、导出、打印共用这一份，保证三处顺序一致
+const sortField = ref<RecordSortField>('submitted')
+const sortOrder = ref<RecordSortOrder>('desc')
+
+/** 排序变化时回到第一页并重新加载 */
+// 表头点击排序
+function onHeaderSort(field: RecordSortField, order: RecordSortOrder) {
+  sortField.value = field
+  sortOrder.value = order
+  page.value = 1
+  selected.value.clear()
+  loadResponses()
+}
 const loading = ref(true)
 const listLoading = ref(false)
-const live = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref<RecordStatus | ''>('')
 let searchTimer: number | undefined
@@ -414,7 +437,15 @@ async function loadColl() {
 async function loadResponses() {
   listLoading.value = true
   try {
-    const res = await listResponses(collId.value, page.value, pageSize, searchQuery.value, statusFilter.value)
+    const res = await listResponses(
+      collId.value,
+      page.value,
+      pageSize,
+      searchQuery.value,
+      statusFilter.value,
+      sortField.value,
+      sortOrder.value,
+    )
     if (res.data?.code === 0) {
       const items: RecordItem[] = res.data.data.items || []
       responses.value = items.map((item) => ({
@@ -601,6 +632,64 @@ function showDetail(r: RecordItem) {
   detailVisible.value = true
 }
 
+// ---- 导出与打印（与「搜集记录」页同一套实现，按当前筛选条件出数据）----
+const exporting = ref(false)
+const excelExporting = ref(false)
+
+/** 当前筛选条件转成接口参数，两个导出与打印共用。 */
+function currentExportQuery() {
+  return {
+    collection_id: Number(collId.value),
+    status: statusFilter.value || undefined,
+    q: searchQuery.value.trim() || undefined,
+    // 导出按当前排序，与列表看到的顺序一致
+    sort: sortField.value,
+    order: sortOrder.value,
+  }
+}
+
+async function exportRecords(format: 'csv' | 'json') {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    await downloadRecordsExport(currentExportQuery(), format)
+  } catch {
+    // 失败静默：导出接口失败时浏览器不会有文件，用户重试即可
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function exportExcel() {
+  if (excelExporting.value) return
+  excelExporting.value = true
+  try {
+    await downloadRecordsExcel(currentExportQuery())
+  } catch {
+    // 同上
+  } finally {
+    excelExporting.value = false
+  }
+}
+
+// 打印走独立的打印页，带当前筛选条件过去
+function printRecords() {
+  const params = new URLSearchParams()
+  params.set('collection_id', String(collId.value))
+  if (statusFilter.value) params.set('status', statusFilter.value)
+  if (searchQuery.value.trim()) params.set('q', searchQuery.value.trim())
+  // 打印同样按当前排序
+  params.set('sort', sortField.value)
+  params.set('order', sortOrder.value)
+  const base = import.meta.env.BASE_URL || '/'
+  const url = new URL(`${base}print/records`, window.location.origin)
+  url.search = params.toString()
+  window.open(url.toString(), '_blank', 'noopener')
+}
+
+// 是否标记了扫码维度字段：决定要不要显示「维度组合」入口。
+const hasDimension = computed(() => (coll.value?.fields || []).some((f) => f.dimension))
+
 // 复制分享链接：非 HTTPS 环境下 navigator.clipboard 不可用，走 copyText 的降级路径。
 // 复制成功/失败都给按钮文案反馈，失败要提示手动复制，不能假装成功。
 const copiedHint = ref('')
@@ -617,54 +706,17 @@ async function copy(text: string) {
 // 原生 EventSource 不能带 Authorization，框架中间件也不认 ?token=；
 // 改用 fetch + ReadableStream 手动解析 SSE 帧，行为与 EventSource 一致。
 
-let esAbort: AbortController | null = null
-
-function connectRealtime() {
-  if (!authStore.token) return
-  esAbort = new AbortController()
-  const stream = fetch('/api/realtime', {
-    headers: { Authorization: `Bearer ${authStore.token}` },
-    signal: esAbort.signal,
-  })
-  live.value = true
-  stream
-    .then(async (res) => {
-      if (!res.ok || !res.body) {
-        live.value = false
-        return
-      }
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buf = ''
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += decoder.decode(value, { stream: true })
-        let idx
-        while ((idx = buf.indexOf('\n\n')) >= 0) {
-          const frame = buf.slice(0, idx)
-          buf = buf.slice(idx + 2)
-          const dataLine = frame.split('\n').find((l) => l.startsWith('data: '))
-          if (!dataLine) continue
-          try {
-            const event = JSON.parse(dataLine.slice(6))
-            if (event.type === 'collect' && event.data?.collection_id === Number(collId.value)) {
-              loadResponses()
-              loadColl()
-              if (statsVisible.value) loadStats()
-            }
-          } catch { /* 忽略无法解析的帧 */ }
-        }
-      }
-      live.value = false
-    })
-    .catch(() => { live.value = false })
-}
+const realtime = useRealtime((event) => {
+  if (event.type === 'collect' && event.data?.collection_id === Number(collId.value)) {
+    loadResponses()
+    loadColl()
+    if (statsVisible.value) loadStats()
+  }
+}, () => authStore.token)
+const live = realtime.live
 
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
-  esAbort?.abort()
-  esAbort = null
 })
 
 onMounted(async () => {
@@ -675,6 +727,6 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-  connectRealtime()
+  realtime.start()
 })
 </script>

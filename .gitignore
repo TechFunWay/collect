@@ -9,6 +9,9 @@
 # 上面的否定规则会把它一并放行，单独挡掉。
 /server/collect/server
 server/collect-*
+# 编译产物统一落 build/（2026-12-12 改掉 make build-backend 的 -o collect：那个名字
+# 撞上同名业务包目录，Go 会把二进制写进 server/collect/；对齐家族其它应用的写法）
+build/
 *.exe
 *.dll
 *.so

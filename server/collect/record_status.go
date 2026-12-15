@@ -201,7 +201,10 @@ func handleListRecords(db *gorm.DB) gin.HandlerFunc {
 			response.ErrorInternal(c, "查询失败")
 			return
 		}
-		rows, err := findRecordRows(db, userID, filters, "responses.submitted_at DESC, responses.id DESC", pageSize, utils.Offset(page, pageSize))
+		// 排序走统一解析：这里原来写死降序，导致前端点排序后列表纹丝不动。
+		// 跨表查询（join collections）列名要带 responses. 前缀。
+		sortSpec := parseRecordSort(c)
+		rows, err := findRecordRows(db, userID, filters, sortSpec.OrderByWithPrefix("responses."), pageSize, utils.Offset(page, pageSize))
 		if err != nil {
 			response.ErrorInternal(c, "查询失败")
 			return

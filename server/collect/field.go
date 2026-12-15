@@ -54,6 +54,17 @@ type Field struct {
 	// 数字是数字串（前端转 number），单选是选项之一，多选用逗号分隔的选项，
 	// 日期是 YYYY-MM-DD。附件不支持默认值。
 	DefaultValue string `json:"default_value,omitempty"`
+	// Dimension 标记为「扫码维度」字段。维度字段的取值由二维码短码决定，
+	// 一个表单可以有 1~N 个维度字段（如产品、车间、班次），系统按它们的
+	// 取值组合生成独立的短码二维码，扫哪个码就填哪个组合的数据。
+	// 附件不能做维度（没法用一段文本标识一个文件）。
+	Dimension bool `json:"dimension,omitempty"`
+	// LockOnScan 扫码进入时该维度字段是否只读。默认锁定，防止队员扫 A 产品
+	// 却填成 B 产品的数据；关掉后允许现场改（如临时换批次）。
+	LockOnScan *bool `json:"lock_on_scan,omitempty"`
+	// DatasetID 关联的数据集。非 0 时该字段的选项来自该数据集，保存表单时
+	// 把条目快照进 Options（不引用），这样数据集后续变化不影响已建表单。
+	DatasetID uint `json:"dataset_id,omitempty"`
 }
 
 // NormalizeFields 校验并规范化字段定义：生成缺失的 key、去重选项、夹取
@@ -90,17 +101,31 @@ func NormalizeFields(in []Field) ([]Field, error) {
 			return nil, fmt.Errorf("第 %d 个字段（%s）%s", i+1, label, derr)
 		}
 
+		// 维度字段校验：附件不能当维度；维度字段必须有稳定的文本标识，
+		// 否则没法生成短码组合。
+		if f.Dimension && f.Type == FieldFile {
+			return nil, fmt.Errorf("第 %d 个字段（%s）附件不能作为扫码维度", i+1, label)
+		}
+
 		nf := Field{
 			Label:        label,
 			Type:         f.Type,
 			Required:     f.Required,
 			Placeholder:  placeholder,
 			DefaultValue: defaultValue,
+			Dimension:    f.Dimension,
+			LockOnScan:   f.LockOnScan,
+			DatasetID:    f.DatasetID,
 		}
 
 		switch f.Type {
 		case FieldSelect, FieldMultiselect:
-			opts, err := normalizeOptions(f.Options)
+			// 关联数据集的字段用数据集条目数做上限，不受字段自带选项的 50 限制。
+			limit := MaxOptions
+			if f.DatasetID != 0 {
+				limit = MaxDatasetItems
+			}
+			opts, err := normalizeOptionsWithLimit(f.Options, limit)
 			if err != nil {
 				return nil, fmt.Errorf("第 %d 个字段（%s）%s", i+1, label, err)
 			}
@@ -191,11 +216,16 @@ func splitDefaults(s string) []string {
 }
 
 func normalizeOptions(in []string) ([]string, error) {
+	return normalizeOptionsWithLimit(in, MaxOptions)
+}
+
+// normalizeOptionsWithLimit 按指定上限校验选项。关联数据集的字段上限更宽。
+func normalizeOptionsWithLimit(in []string, limit int) ([]string, error) {
 	if len(in) == 0 {
 		return nil, fmt.Errorf("选项不能为空")
 	}
-	if len(in) > MaxOptions {
-		return nil, fmt.Errorf("选项数量超过上限 %d", MaxOptions)
+	if len(in) > limit {
+		return nil, fmt.Errorf("选项数量超过上限 %d", limit)
 	}
 	seen := map[string]bool{}
 	opts := make([]string, 0, len(in))

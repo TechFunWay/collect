@@ -27,15 +27,37 @@ export interface BackupItem {
   created_at: string
 }
 
+/** 可选的备份目录（服务端按部署形态推出，仅作提示，用户仍可自由填） */
+export interface BackupDirCandidate {
+  path: string
+  label: string
+  kind: 'data' | 'fnos' | 'docker' | 'home'
+}
+
 export interface BackupList {
   items: BackupItem[]
   dir: string
+  /** 内置默认目录（数据目录下 backups/），用于「恢复默认」 */
+  default_dir?: string
+  /** 当前是否用了自定义目录 */
+  is_custom?: boolean
+  /** 推荐目录候选 */
+  candidates?: BackupDirCandidate[]
   auto_enabled: boolean
   keep_count: number
 }
 
 export function listBackups() {
   return request.get<{ code: number; message: string; data: BackupList }>('/api/backups')
+}
+
+/** 设置备份目录；传空串恢复默认。 */
+export function updateBackupDir(dir: string) {
+  return request.put<{
+    code: number
+    message: string
+    data: { dir: string; is_custom: boolean; old_dir?: string; old_backup_count?: number }
+  }>('/api/backups/dir', { dir })
 }
 
 export function createBackup() {

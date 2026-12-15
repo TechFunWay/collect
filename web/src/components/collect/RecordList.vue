@@ -26,10 +26,25 @@
                 <th class="px-4 py-3 w-10">
                   <input type="checkbox" :checked="allSelected" @change="toggleAll" aria-label="全选本页" />
                 </th>
-                <th v-if="showCollection" class="px-4 py-3 font-medium">搜集名称</th>
+                <th v-if="showCollection" class="px-4 py-3 font-medium">
+                  <button type="button" class="inline-flex items-center gap-1 hover:text-foreground transition-colors" @click="toggleSort('collection')">
+                    搜集名称
+                    <SortArrow :active="sortField === 'collection'" :desc="sortOrder === 'desc'" />
+                  </button>
+                </th>
                 <th class="px-4 py-3 font-medium">记录摘要</th>
-                <th class="px-4 py-3 font-medium">状态</th>
-                <th class="px-4 py-3 font-medium">提交时间</th>
+                <th class="px-4 py-3 font-medium">
+                  <button type="button" class="inline-flex items-center gap-1 hover:text-foreground transition-colors" @click="toggleSort('status')">
+                    状态
+                    <SortArrow :active="sortField === 'status'" :desc="sortOrder === 'desc'" />
+                  </button>
+                </th>
+                <th class="px-4 py-3 font-medium">
+                  <button type="button" class="inline-flex items-center gap-1 hover:text-foreground transition-colors" @click="toggleSort('submitted')">
+                    提交时间
+                    <SortArrow :active="sortField === 'submitted'" :desc="sortOrder === 'desc'" />
+                  </button>
+                </th>
                 <th class="px-4 py-3 font-medium text-right">操作</th>
               </tr>
             </thead>
@@ -96,8 +111,16 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import SortArrow from './SortArrow.vue'
 import { formatDateTime } from '../../utils/datetime'
-import { RECORD_STATUS_LABELS, type CollectField, type RecordItem, type RecordStatus } from '../../api/collect'
+import {
+  RECORD_STATUS_LABELS,
+  type CollectField,
+  type RecordItem,
+  type RecordStatus,
+  type RecordSortField,
+  type RecordSortOrder,
+} from '../../api/collect'
 
 const props = withDefaults(defineProps<{
   records: RecordItem[]
@@ -108,6 +131,9 @@ const props = withDefaults(defineProps<{
   pageSize?: number
   total?: number
   showCollection?: boolean
+  /** 当前排序字段与方向，用于表头高亮 */
+  sortField?: RecordSortField
+  sortOrder?: RecordSortOrder
 }>(), {
   loading: false,
   batchBusy: false,
@@ -115,7 +141,16 @@ const props = withDefaults(defineProps<{
   pageSize: 20,
   total: 0,
   showCollection: true,
+  sortField: 'submitted',
+  sortOrder: 'desc',
 })
+
+// 表头点击排序：点当前排序列切方向，点别的列换字段并回到降序（最新/最大在前最符合直觉）
+function toggleSort(field: RecordSortField) {
+  const sameField = props.sortField === field
+  const nextOrder: RecordSortOrder = sameField && props.sortOrder === 'desc' ? 'asc' : 'desc'
+  emit('sort', field, nextOrder)
+}
 
 const emit = defineEmits<{
   'update:selected': [value: Set<number>]
@@ -125,6 +160,8 @@ const emit = defineEmits<{
   delete: [record: RecordItem]
   'batch-valid': [ids: number[]]
   'batch-reject': [ids: number[]]
+  /** 点表头排序：field 为要排的列，再次点击同一列则切方向 */
+  sort: [field: RecordSortField, order: RecordSortOrder]
   'batch-delete': [ids: number[]]
   'clear-selection': []
   'page-change': [page: number]

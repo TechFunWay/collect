@@ -20,6 +20,10 @@ LDFLAGS="-X smallgo/server/version.Version=${VERSION} -X smallgo/server/version.
 
 echo "Building frontend..."
 cd web && npm ci && npm run build && cd ..
+if [ ! -f web/dist/index.html ]; then
+  echo "错误：前端构建没有产出 web/dist/index.html，中断打包（类型检查可能报错但未返回失败）" >&2
+  exit 1
+fi
 
 echo "Copying frontend..."
 rm -rf server/static/dist
@@ -51,24 +55,39 @@ PLATFORMS=(
 
 for PLATFORM in "${PLATFORMS[@]}"; do
   IFS="/" read -r GOOS GOARCH <<< "$PLATFORM"
-  OUTPUT_NAME="${PACKAGE_PREFIX}-v${VERSION}-${GOOS}-${GOARCH}"
+  # 产物文件名里的系统名：Go 的 GOOS 叫 darwin，但用户只认 macos，
+  # 产物一律写成 macos（2026-12-02 用户定调，全部应用统一）。
+  LABEL="${GOOS/darwin/macos}"
+  OUTPUT_NAME="${PACKAGE_PREFIX}-v${VERSION}-${LABEL}-${GOARCH}"
   BINARY_NAME="${APP_NAME}-${GOOS}-${GOARCH}"
 
   echo "Building ${OUTPUT_NAME}..."
 
   if [ "$GOOS" = "linux" ]; then
-    # Use Docker for Linux targets (CGO cross-compilation)
-    docker run --rm \
-      -v "${ROOT_DIR}/server:/src" \
-      -v "go-build-cache:/root/.cache/go-build" \
-      -v "go-mod-cache:/go/pkg/mod" \
-      -w /src \
-      --platform "linux/${GOARCH}" \
-      -e "LDFLAGS=${LDFLAGS}" \
-      -e "GOARCH=${GOARCH}" \
-      -e "APP_NAME=${APP_NAME}" \
-      golang:1.26-alpine \
-      sh -c 'apk add --no-cache gcc musl-dev && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "${APP_NAME}-linux-${GOARCH}" .'
+    # 本机 zig cc 交叉编译，**不再用 Docker 编译 Go**（2026-12-06 用户定调）：
+    # Apple Silicon 上 docker --platform linux/amd64 走 QEMU，go build 会随机 SIGSEGV。
+    # Docker 只用于镜像构建（build-docker*）。
+    if [ -z "${ZIG:-}" ]; then
+      for cand in "$ROOT_DIR"/../tmp/tools/zig-*/zig "$HOME/tools/zig/zig" "$(command -v zig 2>/dev/null || true)"; do
+        if [ -x "$cand" ]; then ZIG="$cand"; break; fi
+      done
+    fi
+    if [ -z "${ZIG:-}" ] || [ ! -x "$ZIG" ]; then
+      echo "错误：未找到 zig（brew install zig，或设 ZIG=/path/to/zig）" >&2
+      exit 1
+    fi
+    export GOCACHE="${GOCACHE:-$ROOT_DIR/../tmp/tools/go-build-cache}"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache}"
+    export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache-local}"
+    mkdir -p "$GOCACHE" "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR"
+    case "$GOARCH" in
+      amd64) ZIG_TARGET="x86_64-linux-musl" ;;
+      arm64) ZIG_TARGET="aarch64-linux-musl" ;;
+      *) echo "错误：不支持的 Linux 架构：$GOARCH" >&2; exit 1 ;;
+    esac
+    ( cd "$ROOT_DIR/server" && \
+      CGO_ENABLED=1 GOOS=linux GOARCH="$GOARCH" CC="$ZIG cc -target $ZIG_TARGET" \
+        go build -ldflags "${LDFLAGS} -extldflags -static" -o "${APP_NAME}-linux-${GOARCH}" . )
   elif [ "$GOOS" = "windows" ]; then
     # Windows 也必须开 CGO：SQLite 驱动是 mattn/go-sqlite3，没有纯 Go 实现。交叉编译
     # 时 CGO_ENABLED 默认是 0，编出来的是官方 stub——程序能启动，一碰数据库就报
@@ -117,6 +136,12 @@ if [ -d deploy ]; then
   sed "s|techfunways/collect:latest|techfunways/collect:v${VERSION}|" deploy/docker-compose.yml > "${BUILD_DIR}/docker-compose.yml"
   cp deploy/docker-compose.latest.yml "${BUILD_DIR}/docker-compose.latest.yml"
   echo "Copied docker-compose files"
+fi
+
+# 目录说明：告诉用户每个文件是什么、哪个能装飞牛（2026-12-02 实测有用户
+# 把 docker-multiarch.oci.tar 当飞牛安装包导入，报「格式错误」）。
+if [ -f "${ROOT_DIR}/scripts/RELEASE-README.txt" ]; then
+  cp "${ROOT_DIR}/scripts/RELEASE-README.txt" "${BUILD_DIR}/"
 fi
 
 echo "All builds completed in ${BUILD_DIR}/"
